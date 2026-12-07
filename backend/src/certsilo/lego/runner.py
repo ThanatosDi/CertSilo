@@ -1,0 +1,127 @@
+"""Run the lego v5 CLI as a subprocess.
+
+lego v5: ``lego run`` both obtains and renews (``renew`` was removed). Renewal timing is
+computed by lego (ARI / ~1/3 lifetime) unless ``renew_force`` is set.
+
+Secrets (DNS credentials, EAB HMAC) are passed **only via env**, never argv (argv is
+visible in ``ps``). The child env is built from scratch so CERTSILO_* (incl. the
+encryption key) never reaches lego.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from cryptography import x509
+
+from certsilo.config import Settings
+
+
+@dataclass
+class LegoRunRequest:
+    account_id: str
+    email: str
+    server: str
+    cert_name: str
+    domains: list[str]
+    dns_provider: str
+    key_type: str = "EC384"
+    eab_kid: str | None = None
+    renew_force: bool = False
+    extra_args: list[str] = field(default_factory=list)
+
+
+@dataclass
+class LegoResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+    def error_summary(self, limit: int = 4000) -> str:
+        """lego v5 logs JSON lines to stdout; return its ERROR entries (or the output tail)."""
+        errors = []
+        for line in (self.stdout + "\n" + self.stderr).splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("level") == "ERROR":
+                errors.append(str(entry.get("error") or entry.get("msg")))
+        text = "\n".join(errors) or (self.stderr.strip() or self.stdout.strip())
+        return text[-limit:] or f"lego exited with code {self.returncode}"
+
+
+def account_path(settings: Settings, account_id: str) -> Path:
+    return settings.lego_path / account_id
+
+
+def certificate_file(settings: Settings, account_id: str, cert_name: str) -> Path:
+    return account_path(settings, account_id) / "certificates" / f"{cert_name}.crt"
+
+
+def build_command(settings: Settings, req: LegoRunRequest) -> list[str]:
+    cmd = [
+        settings.lego_bin,
+        "run",
+        "--accept-tos",
+        "--email", req.email,
+        "--server", req.server,
+        "--path", str(account_path(settings, req.account_id)),
+        "--cert.name", req.cert_name,
+        "--key-type", req.key_type,
+        "--dns", req.dns_provider,
+        "--log.format", "json",
+    ]  # fmt: skip
+    for domain in req.domains:
+        cmd += ["--domains", domain]
+    if req.eab_kid:
+        cmd += ["--eab", "--eab.kid", req.eab_kid]  # HMAC goes via LEGO_EAB_HMAC env
+    if req.renew_force:
+        cmd.append("--renew-force")
+    cmd += req.extra_args
+    return cmd
+
+
+def build_env(dns_env: dict[str, str], eab_hmac: str | None = None) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        **dns_env,
+    }
+    if eab_hmac:
+        env["LEGO_EAB_HMAC"] = eab_hmac
+    return env
+
+
+def run_lego(
+    settings: Settings,
+    req: LegoRunRequest,
+    dns_env: dict[str, str],
+    eab_hmac: str | None = None,
+) -> LegoResult:
+    account_path(settings, req.account_id).mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        proc = subprocess.run(
+            build_command(settings, req),
+            env=build_env(dns_env, eab_hmac),
+            capture_output=True,
+            text=True,
+            timeout=settings.lego_timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return LegoResult(-1, exc.stdout or "", f"lego timed out after {exc.timeout}s")
+    return LegoResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+def read_not_after(cert_file: Path) -> datetime:
+    cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
+    return cert.not_valid_after_utc

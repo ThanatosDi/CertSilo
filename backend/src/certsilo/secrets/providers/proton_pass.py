@@ -1,0 +1,195 @@
+"""Proton Pass via ``pass-cli`` and a personal access token (PAT).
+
+Long-term access comes from the PAT, not from a kept session: the PAT is stored
+encrypted (like every manager credential) and each batch runs a full, private
+session cycle, the same model Dockhand uses:
+
+    login (PAT via env) -> item view ... -> logout --force -> rm session dir
+
+- The session dir is a fresh 0700 temp dir (HOME / XDG_CONFIG_HOME /
+  PROTON_PASS_SESSION_DIR all point to it), so no session or key material
+  outlives the call and different PATs never share state.
+- ``PROTON_PASS_KEY_PROVIDER=fs``: containers have no system keyring.
+- pass-cli keeps one session per user server-side, so cycles are serialized
+  with a file lock (per container).
+- ``item view pass://vault/item/field`` prints the bare value plus a newline.
+- pass-cli stderr may contain item names or values, so only known causes are
+  repeated in error messages.
+
+Docs: https://protonpass.github.io/pass-cli/commands/personal-access-token
+      https://protonpass.github.io/pass-cli/commands/contents/secret-references
+"""
+
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+from pydantic import BaseModel, SecretStr, field_validator
+
+from certsilo.config import get_settings
+from certsilo.secrets.base import (
+    BackendUnavailable,
+    ExternalSecretBackend,
+    InvalidSecretRef,
+    SecretBackendError,
+    SecretResolveError,
+)
+from certsilo.secrets.registry import register
+
+LOGIN_TIMEOUT_SECONDS = 30
+COMMAND_TIMEOUT_SECONDS = 30
+LOGOUT_TIMEOUT_SECONDS = 10
+
+# pass-cli parses the PAT as ``pst_<64 chars>::<base64url key>``.
+_TOKEN_RE = re.compile(r"^pst_[^\s:]{64}::[A-Za-z0-9_-]+$")
+
+# Causes pass-cli prints on stderr that are safe to show (no item names/values).
+_KNOWN_CAUSES = (
+    "This personal access token is invalid, expired or has been deleted.",
+    "Invalid personal access token token format. Expected format: pst_<token>::<key>",
+    "Already authenticated",
+)
+
+_CHILD_ENV_PASSTHROUGH = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+
+
+class ProtonPassCredentials(BaseModel):
+    personal_access_token: SecretStr
+    """From ``pass-cli pat create``; grant it viewer access to the needed vault/items."""
+
+    @field_validator("personal_access_token")
+    @classmethod
+    def _check_format(cls, v: SecretStr) -> SecretStr:
+        if not _TOKEN_RE.match(v.get_secret_value()):
+            raise ValueError("expected format pst_<64 chars>::<key>; copy the whole token")
+        return v
+
+
+def _failure_reason(stderr: str) -> str | None:
+    return next((c for c in _KNOWN_CAUSES if c in stderr), None)
+
+
+@register
+class ProtonPassBackend(ExternalSecretBackend):
+    type = "proton_pass"
+    display_name = "Proton Pass"
+    ref_example = "pass://Infra/Cloudflare/api_token"
+    Credentials = ProtonPassCredentials
+
+    @staticmethod
+    def _bin() -> Path | None:
+        """The mounted pass-cli (``CERTSILO_PROTON_PASS_BIN``), if usable."""
+        path = Path(get_settings().proton_pass_bin)
+        return path if path.is_file() and os.access(path, os.X_OK) else None
+
+    @classmethod
+    def is_available(cls) -> bool:
+        return cls._bin() is not None
+
+    # -- session plumbing -------------------------------------------------
+
+    def _env(self, session_dir: Path, *, with_token: bool = False) -> dict[str, str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": str(session_dir),
+            "XDG_CONFIG_HOME": str(session_dir),
+            "PROTON_PASS_SESSION_DIR": str(session_dir),
+            "PROTON_PASS_KEY_PROVIDER": os.environ.get("PROTON_PASS_KEY_PROVIDER", "fs"),
+        }
+        env.update({k: os.environ[k] for k in _CHILD_ENV_PASSTHROUGH if k in os.environ})
+        if with_token:
+            env["PROTON_PASS_PERSONAL_ACCESS_TOKEN"] = (
+                self.credentials.personal_access_token.get_secret_value()
+            )
+        return env
+
+    def _run(
+        self, session_dir: Path, args: list[str], *, timeout: int, with_token: bool = False
+    ) -> str:
+        bin_ = self._bin()
+        if bin_ is None:
+            raise BackendUnavailable(
+                f"pass-cli not found or not executable at {get_settings().proton_pass_bin} "
+                "(mount it and/or set CERTSILO_PROTON_PASS_BIN)"
+            )
+        try:
+            proc = subprocess.run(
+                [bin_, *args],
+                env=self._env(session_dir, with_token=with_token),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SecretBackendError(f"pass-cli {args[0]} timed out after {timeout}s") from exc
+        if proc.returncode != 0:
+            reason = _failure_reason(proc.stderr) or f"exit code {proc.returncode}"
+            raise SecretBackendError(f"pass-cli {args[0]} failed: {reason}")
+        return proc.stdout
+
+    @contextmanager
+    def _session(self) -> Iterator[Path]:
+        """Login -> yield session dir -> logout, serialized and fully cleaned up."""
+        root = get_settings().proton_pass_home
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(root / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            session_dir = Path(tempfile.mkdtemp(prefix="session-", dir=root))
+            try:
+                self._run(session_dir, ["login"], timeout=LOGIN_TIMEOUT_SECONDS, with_token=True)
+                try:
+                    yield session_dir
+                finally:
+                    # Best effort; the local state is removed below anyway.
+                    with suppress(SecretBackendError):
+                        self._run(
+                            session_dir, ["logout", "--force"], timeout=LOGOUT_TIMEOUT_SECONDS
+                        )
+            finally:
+                shutil.rmtree(session_dir, ignore_errors=True)
+
+    # -- backend API ------------------------------------------------------
+
+    def validate_ref(self, ref: str) -> None:
+        if not ref.startswith("pass://"):
+            raise InvalidSecretRef(f"expected format {self.ref_example}")
+        parts = ref[len("pass://") :].split("?", 1)[0].split("/")
+        if len(parts) != 3 or not all(parts):
+            raise InvalidSecretRef(f"expected format {self.ref_example} (vault/item/field)")
+
+    def resolve(self, ref: str) -> str:
+        return self.resolve_many({"value": ref})["value"]
+
+    def resolve_many(self, refs):
+        for ref in refs.values():
+            self.validate_ref(ref)
+        out = {}
+        with self._session() as session_dir:
+            for name, ref in refs.items():
+                try:
+                    value = self._run(
+                        session_dir, ["item", "view", ref], timeout=COMMAND_TIMEOUT_SECONDS
+                    )
+                except SecretBackendError as exc:
+                    raise SecretResolveError(f"{name}: {exc}") from exc
+                out[name] = value.removesuffix("\n").removesuffix("\r")
+        return out
+
+    def health_check(self) -> None:
+        with self._session() as session_dir:
+            self._run(session_dir, ["info"], timeout=COMMAND_TIMEOUT_SECONDS)

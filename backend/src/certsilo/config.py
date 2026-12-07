@@ -1,0 +1,45 @@
+"""Application settings loaded from environment variables (prefix ``CERTSILO_``)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CERTSILO_", env_file=".env", extra="ignore")
+
+    # Required. Any string; it is stretched with Argon2id at startup.
+    # No default on purpose: the app must refuse to start without it.
+    encryption_key: SecretStr = Field(min_length=16)
+
+    database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # lego
+    lego_bin: str = "lego"
+    lego_path: Path = Path("/data/lego")
+    lego_timeout_seconds: int = 600
+
+    # Proton Pass CLI. Not bundled: download the Linux build yourself and mount it into
+    # the api / worker containers at this absolute path.
+    proton_pass_bin: Path = Path("/usr/local/bin/pass-cli")
+    # Parent dir of the short-lived per-call session dirs (+ the lock file).
+    proton_pass_home: Path = Path("/data/proton-pass")
+
+    # Renewal scan (Celery Beat)
+    renew_scan_hour: int = 3
+    renew_before_days: int = 30
+
+    @field_validator("proton_pass_bin")
+    @classmethod
+    def _absolute_bin(cls, v: Path) -> Path:
+        if not v.is_absolute():
+            raise ValueError("must be an absolute path, e.g. /usr/local/bin/pass-cli")
+        return v
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

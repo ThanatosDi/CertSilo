@@ -1,0 +1,62 @@
+"""Google Cloud Secret Manager (``google-cloud-secret-manager``, extra ``gcp``)."""
+
+import json
+import re
+
+from pydantic import BaseModel, SecretStr
+
+from certsilo.secrets.base import (
+    ExternalSecretBackend,
+    InvalidSecretRef,
+    SecretBackendError,
+    SecretResolveError,
+)
+from certsilo.secrets.registry import register
+
+_REF = re.compile(r"^projects/[^/]+/secrets/[^/]+/versions/[^/]+$")
+
+
+class GcpCredentials(BaseModel):
+    service_account_json: SecretStr
+    """Service account key JSON. Needs roles/secretmanager.secretAccessor."""
+
+
+@register
+class GcpSecretManagerBackend(ExternalSecretBackend):
+    type = "gcp_secret_manager"
+    display_name = "Google Cloud Secret Manager"
+    ref_example = "projects/my-project/secrets/cloudflare-token/versions/latest"
+    Credentials = GcpCredentials
+    required_modules = ("google.cloud.secretmanager",)
+
+    def _client(self):
+        from google.cloud import secretmanager
+
+        try:
+            info = json.loads(self.credentials.service_account_json.get_secret_value())
+        except json.JSONDecodeError as exc:
+            raise SecretBackendError("service account JSON is not valid JSON") from exc
+        return secretmanager.SecretManagerServiceClient.from_service_account_info(info)
+
+    def validate_ref(self, ref: str) -> None:
+        if not _REF.match(ref):
+            raise InvalidSecretRef(f"expected format {self.ref_example}")
+
+    def resolve(self, ref: str) -> str:
+        return self.resolve_many({"value": ref})["value"]
+
+    def resolve_many(self, refs):
+        client = self._client()
+        out = {}
+        for name, ref in refs.items():
+            self.validate_ref(ref)
+            try:
+                out[name] = client.access_secret_version(name=ref).payload.data.decode()
+            except Exception as exc:
+                raise SecretResolveError(f"GCP: cannot access {ref}: {type(exc).__name__}") from exc
+        return out
+
+    def health_check(self) -> None:
+        # Building the client validates the key; listing needs extra permissions we don't
+        # want to require, so a real check happens when the first ref is resolved.
+        self._client()

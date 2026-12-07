@@ -1,0 +1,81 @@
+x-backend: &backend
+  build: ./backend
+  environment:
+    CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
+    CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
+    CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
+    # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
+    CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
+    CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
+    CERTSILO_REDIS_URL: redis://redis:6379/0
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: certsilo
+      POSTGRES_USER: certsilo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U certsilo -d certsilo"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - lego-data:/data/lego:ro
+      # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN
+      # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "certsilo.worker.celery_app", "worker", "--loglevel=info"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - lego-data:/data/lego
+      # Proton Pass (optional): same mount as api
+      # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "certsilo.worker.celery_app", "beat", "--loglevel=info",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  lego-data:

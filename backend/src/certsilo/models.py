@@ -1,0 +1,108 @@
+"""Database models.
+
+Encrypted columns hold ``certsilo.crypto`` ciphertext bound to ``table:id:field``.
+Primary keys are client-side UUIDs so the context is known before INSERT.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SystemSetting(Base):
+    """Key/value store. Holds ``kdf`` (install salt + Argon2 params) and ``key_check``."""
+
+    __tablename__ = "system_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
+
+
+class SecretManager(TimestampMixin, Base):
+    """An external secret manager configured from the Web UI (1Password, GCP, ...)."""
+
+    __tablename__ = "secret_managers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    type: Mapped[str] = mapped_column(String(50))
+    # JSON of the backend's Credentials model, encrypted; context secret_managers:{id}:credentials
+    credentials_ciphertext: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(Text)
+
+
+class DnsProvider(TimestampMixin, Base):
+    """lego DNS provider + where its credentials live.
+
+    ``fields`` maps a lego env var name to either
+    ``{"ciphertext": "..."}`` (fernet, context dns_providers:{id}:{ENV}) or
+    ``{"ref": "op://..."}`` (external secret manager).
+    """
+
+    __tablename__ = "dns_providers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    lego_provider: Mapped[str] = mapped_column(String(50))  # e.g. "cloudflare"
+    # NULL => fernet (stored in DB). RESTRICT: a manager in use cannot be deleted.
+    secret_manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("secret_managers.id", ondelete="RESTRICT")
+    )
+    fields: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    secret_manager: Mapped[SecretManager | None] = relationship()
+
+
+class AcmeAccount(TimestampMixin, Base):
+    __tablename__ = "acme_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255))
+    # lego server shortcode (letsencrypt, letsencrypt-staging, zerossl, ...) or directory URL
+    server: Mapped[str] = mapped_column(String(255), default="letsencrypt")
+    eab_kid: Mapped[str | None] = mapped_column(String(255))
+    eab_hmac_ciphertext: Mapped[str | None] = mapped_column(Text)
+
+
+class CertificateStatus(enum.StrEnum):
+    PENDING = "pending"
+    VALID = "valid"
+    FAILED = "failed"
+
+
+class Certificate(TimestampMixin, Base):
+    __tablename__ = "certificates"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(255), unique=True)  # lego --cert.name
+    domains: Mapped[list[str]] = mapped_column(JSON)
+    key_type: Mapped[str] = mapped_column(String(20), default="EC384")
+    acme_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("acme_accounts.id"))
+    dns_provider_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("dns_providers.id"))
+    status: Mapped[CertificateStatus] = mapped_column(
+        Enum(CertificateStatus, native_enum=False), default=CertificateStatus.PENDING
+    )
+    not_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+    acme_account: Mapped[AcmeAccount] = relationship()
+    dns_provider: Mapped[DnsProvider] = relationship()

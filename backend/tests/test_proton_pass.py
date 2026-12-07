@@ -1,0 +1,125 @@
+"""Proton Pass session cycle against a fake pass-cli."""
+
+import os
+import stat
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from certsilo.secrets.base import BackendUnavailable, SecretBackendError, SecretResolveError
+from certsilo.secrets.providers import proton_pass
+from certsilo.secrets.providers.proton_pass import ProtonPassBackend, ProtonPassCredentials
+
+PAT = "pst_" + "a" * 64 + "::" + "S2V5LWtleQ"
+
+# Logs every call (command, whether the PAT is in env, session dir, key provider).
+# The child env is built from scratch, so the log path and the PAT are baked in.
+FAKE_CLI = r"""#!/bin/sh
+T=${PROTON_PASS_PERSONAL_ACCESS_TOKEN:+token}
+echo "$1|$T|$PROTON_PASS_SESSION_DIR|$PROTON_PASS_KEY_PROVIDER" >> "@LOG@"
+case "$1" in
+  login)  [ "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" = "@PAT@" ] || {
+            echo "Caused by: This personal access token is invalid, expired or has been deleted." \
+              >&2
+            exit 1; }
+          touch "$PROTON_PASS_SESSION_DIR/session" ;;
+  item)   [ -f "$PROTON_PASS_SESSION_DIR/session" ] || exit 2
+          case "$3" in
+            pass://v/i/missing) echo "item 'secret-name' not found" >&2; exit 1 ;;
+            *) echo "value-of-$3" ;;
+          esac ;;
+  info|logout) ;;
+esac
+"""
+
+
+@pytest.fixture
+def fake_cli(tmp_path, monkeypatch):
+    cli = tmp_path / "pass-cli"
+    log = tmp_path / "calls.log"
+    home = tmp_path / "proton-home"
+    cli.write_text(FAKE_CLI.replace("@LOG@", str(log)).replace("@PAT@", PAT))
+    cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.delenv("PROTON_PASS_KEY_PROVIDER", raising=False)
+    monkeypatch.setattr(
+        proton_pass,
+        "get_settings",
+        lambda: SimpleNamespace(proton_pass_bin=str(cli), proton_pass_home=home),
+    )
+    return SimpleNamespace(log=log, home=home)
+
+
+def _calls(log):
+    return [line.split("|") for line in log.read_text().splitlines()]
+
+
+def test_token_format_is_checked():
+    ProtonPassCredentials(personal_access_token=PAT)
+    for bad in ["", "pst_short::key", "pst_" + "a" * 64, "pst_" + "a" * 64 + "::bad key"]:
+        with pytest.raises(ValidationError):
+            ProtonPassCredentials(personal_access_token=bad)
+
+
+def test_resolve_runs_full_private_session(fake_cli):
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    out = backend.resolve_many({"A": "pass://v/i/a", "B": "pass://v/i/b"})
+    assert out == {"A": "value-of-pass://v/i/a", "B": "value-of-pass://v/i/b"}
+
+    calls = _calls(fake_cli.log)
+    assert [c[0] for c in calls] == ["login", "item", "item", "logout"]
+    # PAT only reaches the login process
+    assert [c[1] for c in calls] == ["token", "", "", ""]
+    assert {c[2] for c in calls} == {calls[0][2]}  # one session dir for the batch
+    assert {c[3] for c in calls} == {"fs"}
+    # session state is gone afterwards
+    assert not os.path.exists(calls[0][2])
+    assert [p.name for p in fake_cli.home.iterdir()] == [".lock"]
+
+
+def test_each_batch_gets_a_new_session(fake_cli):
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    backend.health_check()
+    backend.health_check()
+    dirs = {c[2] for c in _calls(fake_cli.log)}
+    assert len(dirs) == 2
+
+
+def test_bad_token_reports_known_cause(fake_cli):
+    other = "pst_" + "b" * 64 + "::" + "S2V5LWtleQ"
+    backend = ProtonPassBackend.from_dict({"personal_access_token": other})
+    with pytest.raises(SecretBackendError, match="invalid, expired or has been deleted"):
+        backend.health_check()
+    assert [p.name for p in fake_cli.home.iterdir()] == [".lock"]
+
+
+def test_unknown_stderr_is_not_echoed_and_session_still_closed(fake_cli):
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(SecretResolveError) as exc:
+        backend.resolve_many({"A": "pass://v/i/missing"})
+    assert "secret-name" not in str(exc.value)
+    assert [c[0] for c in _calls(fake_cli.log)] == ["login", "item", "logout"]
+
+
+def test_bin_must_be_absolute(monkeypatch):
+    from certsilo.config import Settings
+
+    monkeypatch.setenv("CERTSILO_ENCRYPTION_KEY", "x" * 16)
+    assert Settings(proton_pass_bin="/opt/pass/pass-cli").proton_pass_bin.is_absolute()
+    with pytest.raises(ValidationError, match="absolute"):
+        Settings(proton_pass_bin="pass-cli")
+
+
+def test_unavailable_when_not_mounted(tmp_path, monkeypatch):
+    missing = tmp_path / "pass-cli"
+    monkeypatch.setattr(
+        proton_pass,
+        "get_settings",
+        lambda: SimpleNamespace(proton_pass_bin=missing, proton_pass_home=tmp_path / "h"),
+    )
+    assert not ProtonPassBackend.is_available()
+    missing.write_text("#!/bin/sh\n")  # present but not executable
+    assert not ProtonPassBackend.is_available()
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(BackendUnavailable, match="CERTSILO_PROTON_PASS_BIN"):
+        backend.health_check()

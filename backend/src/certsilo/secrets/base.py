@@ -1,0 +1,75 @@
+"""Interface every external secret manager module implements.
+
+External managers are **read-only**: the user stores the secret in their own vault and
+CertSilo only keeps a reference (``ref``) to it. Fernet (local, DB-stored) is not an
+external backend; see ``certsilo.secrets.fernet``.
+
+To add a provider: create ``certsilo/secrets/providers/<name>.py``, subclass
+``ExternalSecretBackend``, decorate with ``@register`` and import it in
+``certsilo/secrets/providers/__init__.py``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from typing import Any, ClassVar
+
+from pydantic import BaseModel
+
+
+class SecretBackendError(Exception):
+    """Base error. Messages must never contain secret values."""
+
+
+class InvalidSecretRef(SecretBackendError):
+    pass
+
+
+class SecretResolveError(SecretBackendError):
+    pass
+
+
+class BackendUnavailable(SecretBackendError):
+    """SDK / CLI for this backend is not installed."""
+
+
+class ExternalSecretBackend(ABC):
+    #: Stored in ``secret_managers.type``. Never change once released.
+    type: ClassVar[str]
+    display_name: ClassVar[str]
+    #: Shown as placeholder in the Web UI.
+    ref_example: ClassVar[str]
+    #: Pydantic model of the connection credentials entered in the Web UI.
+    #: Use ``SecretStr`` for secret fields (rendered as password inputs).
+    Credentials: ClassVar[type[BaseModel]]
+    #: Python modules (``importlib`` names) or executables this backend needs.
+    required_modules: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(self, credentials: BaseModel):
+        self.credentials = credentials
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ExternalSecretBackend:
+        return cls(cls.Credentials.model_validate(data))
+
+    @classmethod
+    def is_available(cls) -> bool:
+        return all(importlib.util.find_spec(m) is not None for m in cls.required_modules)
+
+    @abstractmethod
+    def validate_ref(self, ref: str) -> None:
+        """Check the ref *format* only (no network). Raise ``InvalidSecretRef``."""
+
+    @abstractmethod
+    def resolve(self, ref: str) -> str:
+        """Fetch the secret value. Raise ``SecretResolveError``."""
+
+    def resolve_many(self, refs: Mapping[str, str]) -> dict[str, str]:
+        """Resolve ``{name: ref}`` -> ``{name: value}``. Override to batch / login once."""
+        return {name: self.resolve(ref) for name, ref in refs.items()}
+
+    @abstractmethod
+    def health_check(self) -> None:
+        """Verify the credentials work. Raise ``SecretBackendError`` on failure."""
