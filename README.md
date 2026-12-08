@@ -18,6 +18,8 @@ docker compose up -d --build
 
 單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy（uvicorn 需加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`）。
 
+資料庫 migration 由 `api` 在 FastAPI 啟動時執行（`alembic upgrade head`，Postgres advisory lock 防止多個 worker 同時執行），完成後才開始服務；`worker`、`beat` 等 `api` healthy 才啟動。
+
 > **備份**：資料庫 + `CERTSILO_ENCRYPTION_KEY` 必須一起備份，缺一樣加密資料就無法解開。
 
 ## 本機開發
@@ -27,8 +29,7 @@ docker compose up -d --build
 cd backend
 uv sync --all-extras
 export CERTSILO_ENCRYPTION_KEY=dev-only-key-change-me
-uv run alembic upgrade head
-uv run uvicorn certsilo.main:app --reload
+uv run uvicorn certsilo.main:app --reload   # 啟動時自動 alembic upgrade head
 uv run celery -A certsilo.worker.celery_app worker --loglevel=info
 
 # 前端（/api 會 proxy 到 localhost:8000）

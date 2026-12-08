@@ -34,19 +34,19 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
 
-  migrate:
-    <<: *backend
-    command: ["alembic", "upgrade", "head"]
-    restart: "no"
-
   # Serves the Vue SPA at / and the REST API at /api (no separate web server).
+  # Runs `alembic upgrade head` on startup, before it starts serving requests.
   api:
     <<: *backend
     ports:
       - "8080:8000"
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     volumes:
       - lego-data:/data/lego:ro
       # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN
@@ -55,9 +55,10 @@ services:
   worker:
     <<: *backend
     command: ["celery", "-A", "certsilo.worker.celery_app", "worker", "--loglevel=info"]
+    # Healthy api = migrations applied.
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      api:
+        condition: service_healthy
     volumes:
       - lego-data:/data/lego
       # Proton Pass (optional): same mount as api
@@ -67,9 +68,10 @@ services:
     <<: *backend
     command: ["celery", "-A", "certsilo.worker.celery_app", "beat", "--loglevel=info",
               "--schedule", "/tmp/celerybeat-schedule"]
+    # Healthy api = migrations applied.
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      api:
+        condition: service_healthy
 
 volumes:
   pg-data:
