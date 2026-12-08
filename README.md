@@ -8,10 +8,20 @@ SSL/TLS 憑證管理平台。底層使用 [go-acme/lego](https://github.com/go-a
 
 ## 快速啟動（Docker Compose）
 
+| 檔案 | 用途 |
+|---|---|
+| `compose.yml` | 正式環境範例：直接使用已發布的 image，不含 build（image 尚未 push，`image:` 目前留空，填入後才能啟動） |
+| `compose.dev.yml` | 開發用：從原始碼 build 一次 `certsilo:dev`，`api`、`worker`、`beat` 共用；db / redis 開放在 `127.0.0.1` 給本機後端使用 |
+
 ```bash
 cp .env.example .env
 # 編輯 .env，至少設定 CERTSILO_ENCRYPTION_KEY 與 POSTGRES_PASSWORD
-docker compose up -d --build
+
+# 開發
+docker compose -f compose.dev.yml up -d --build
+
+# 正式環境（先在 compose.yml 填入 image）
+docker compose up -d
 ```
 
 開啟 http://localhost:8080 。API 文件在 http://localhost:8080/docs 。
@@ -25,7 +35,7 @@ docker compose up -d --build
 ## 本機開發
 
 ```bash
-# 後端（需要本機 PostgreSQL / Redis，或只用 compose 起 db、redis 並開放 port）
+# 後端（需要 PostgreSQL / Redis：docker compose -f compose.dev.yml up -d db redis）
 cd backend
 uv sync --all-extras
 export CERTSILO_ENCRYPTION_KEY=dev-only-key-change-me
@@ -78,7 +88,7 @@ Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session�
 啟用 Proton Pass：image 不內建 `pass-cli`，請自行下載並 mount 進 `api` 與 `worker`：
 
 1. 從 [versions.json](https://proton.me/download/pass-cli/versions.json) 下載與容器架構相符的 **Linux** 版（`x86_64` / `aarch64`），核對 sha256，`chmod +x`
-2. 在 `docker-compose.yml` 的 `api`、`worker` 取消註解 volume，例如 `/opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro`
+2. 在 `compose.yml`（或 `compose.dev.yml`）的 `api`、`worker` 取消註解 volume，例如 `/opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro`
 3. 若容器內路徑不是 `/usr/local/bin/pass-cli`，在 `.env` 設定 `CERTSILO_PROTON_PASS_BIN`（必須是絕對路徑）
 
 未 mount 時 Web UI 會將 Proton Pass 標示為「未安裝」。

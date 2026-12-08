@@ -1,5 +1,9 @@
+# Production example: uses a published image, nothing is built here.
+# For local development use compose.dev.yml (builds the image from source).
+
 x-backend: &backend
-  build: .
+  # TODO: image not published yet. Fill in the registry path, e.g. ghcr.io/<owner>/certsilo:<tag>
+  image: ""
   environment:
     CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
     CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
