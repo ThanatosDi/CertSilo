@@ -1,5 +1,5 @@
 x-backend: &backend
-  build: ./backend
+  build: .
   environment:
     CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
     CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
@@ -39,8 +39,11 @@ services:
     command: ["alembic", "upgrade", "head"]
     restart: "no"
 
+  # Serves the Vue SPA at / and the REST API at /api (no separate web server).
   api:
     <<: *backend
+    ports:
+      - "8080:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -67,14 +70,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-
-  web:
-    build: ./frontend
-    ports:
-      - "8080:80"
-    depends_on:
-      - api
-    restart: unless-stopped
 
 volumes:
   pg-data:

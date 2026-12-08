@@ -16,6 +16,8 @@ docker compose up -d --build
 
 開啟 http://localhost:8080 。API 文件在 http://localhost:8080/docs 。
 
+單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy（uvicorn 需加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`）。
+
 > **備份**：資料庫 + `CERTSILO_ENCRYPTION_KEY` 必須一起備份，缺一樣加密資料就無法解開。
 
 ## 本機開發
@@ -34,6 +36,10 @@ cd frontend
 pnpm install
 pnpm dev
 pnpm gen:api   # 後端 API 變更後重新產生 TS 型別
+
+# 或不開 Vite：編譯前端後由 FastAPI 直接提供（同正式環境）
+cd frontend && pnpm build
+cd backend && CERTSILO_STATIC_DIR=../frontend/dist uv run uvicorn certsilo.main:app
 
 # 測試 / lint
 cd backend && uv run pytest && uv run ruff check .
@@ -90,6 +96,7 @@ backend/
     worker/         Celery app + tasks（簽發 / 續期 / 每日掃描）
     crypto.py       Argon2id + HKDF + Fernet
     bootstrap.py    啟動時導出 root key 並驗證
+    spa.py          提供編譯後的 Vue SPA（CERTSILO_STATIC_DIR，未知路徑回 index.html）
     models.py       SQLAlchemy models
   migrations/       Alembic
   tests/

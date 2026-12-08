@@ -1,3 +1,15 @@
+# Build context: repo root. One image serves the Vue SPA and the API (FastAPI),
+# and also runs migrate / worker / beat.
+
+# ---- frontend build ----
+FROM node:24-slim AS web
+RUN corepack enable
+WORKDIR /app
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY frontend/ .
+RUN pnpm build
+
 # ---- lego binary (checksum-verified) ----
 FROM debian:bookworm-slim AS lego
 ARG LEGO_VERSION=5.9.0
@@ -21,13 +33,15 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    CERTSILO_STATIC_DIR=/app/static
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
+COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev --all-extras --no-install-project
-COPY . .
+COPY backend/ .
 RUN uv sync --frozen --no-dev --all-extras
 COPY --from=lego /usr/local/bin/lego /usr/local/bin/lego
+COPY --from=web /app/dist /app/static
 # Proton Pass CLI is not bundled: mount a Linux pass-cli build and point
 # CERTSILO_PROTON_PASS_BIN at it (default /usr/local/bin/pass-cli).
 
@@ -37,4 +51,5 @@ RUN useradd --system --uid 10001 certsilo \
     && chmod 0700 /data/proton-pass
 USER certsilo
 EXPOSE 8000
+# Behind a TLS-terminating proxy, add --proxy-headers --forwarded-allow-ips=<proxy ip>.
 CMD ["uvicorn", "certsilo.main:app", "--host", "0.0.0.0", "--port", "8000"]

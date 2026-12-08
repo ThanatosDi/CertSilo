@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
     redis_url: str = "redis://localhost:6379/0"
 
+    # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
+    # index.html. Leave unset in local dev, where Vite serves the frontend.
+    static_dir: Path | None = None
+
     # lego
     lego_bin: str = "lego"
     lego_path: Path = Path("/data/lego")
