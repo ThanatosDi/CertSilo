@@ -5,7 +5,6 @@ export const CUSTOM_SERVER = 'custom'
 /** lego --server shortcodes. */
 export const SERVERS = [
   { value: 'letsencrypt', label: "Let's Encrypt" },
-  { value: 'letsencrypt-staging', label: "Let's Encrypt（測試用，瀏覽器不信任）" },
   { value: 'zerossl', label: 'ZeroSSL' },
   { value: 'googletrust', label: 'Google Trust Services' },
   { value: 'sslcomecc', label: 'SSL.com（ECC）' },
