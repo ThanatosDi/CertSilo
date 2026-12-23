@@ -26,6 +26,11 @@ export const router = createRouter({
       component: () => import('@/views/DnsProvidersView.vue'),
     },
     {
+      path: '/acme-accounts',
+      name: 'acme-accounts',
+      component: () => import('@/views/AcmeAccountsView.vue'),
+    },
+    {
       path: '/settings',
       component: () => import('@/views/SettingsView.vue'),
       redirect: { name: 'secret-managers' },

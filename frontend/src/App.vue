@@ -5,6 +5,7 @@ import {
   LogOutIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  UserRoundKeyIcon,
 } from '@lucide/vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,6 +16,7 @@ import { useAuthStore } from '@/stores/auth'
 const nav = [
   { to: '/', label: '憑證', icon: ShieldCheckIcon },
   { to: '/dns-providers', label: 'DNS Providers', icon: GlobeIcon },
+  { to: '/acme-accounts', label: 'ACME 帳號', icon: UserRoundKeyIcon },
   { to: '/settings', label: '系統設定', icon: SettingsIcon },
 ]
 
