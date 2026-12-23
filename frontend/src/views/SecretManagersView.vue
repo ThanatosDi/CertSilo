@@ -112,7 +112,7 @@ onMounted(load)
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold">Secret Managers</h1>
+        <h2 class="text-lg font-semibold">Secret Managers</h2>
         <p class="text-sm text-muted-foreground">
           外部金鑰管理服務。CertSilo 只讀取，DNS key 由你存在自己的 vault，這裡只記 ref。
         </p>

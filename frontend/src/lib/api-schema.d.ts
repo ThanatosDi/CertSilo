@@ -21,6 +21,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login */
+        post: operations["login_api_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Me */
+        get: operations["me_api_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Password */
+        post: operations["change_password_api_auth_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secret-managers/types": {
         parameters: {
             query?: never;
@@ -109,6 +177,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dns-providers/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Lego Providers
+         * @description DNS providers the installed lego supports, with their environment variables.
+         */
+        get: operations["list_lego_providers_api_dns_providers_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dns-providers/{provider_id}": {
         parameters: {
             query?: never;
@@ -123,7 +211,8 @@ export interface paths {
         delete: operations["delete_provider_api_dns_providers__provider_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Provider */
+        patch: operations["update_provider_api_dns_providers__provider_id__patch"];
         trace?: never;
     };
     "/api/acme-accounts": {
@@ -139,6 +228,26 @@ export interface paths {
         /** Create Account */
         post: operations["create_account_api_acme_accounts_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/acme-accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Account
+         * @description Forget the account and delete its key. The account at the CA is not deactivated.
+         */
+        delete: operations["delete_account_api_acme_accounts__account_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -162,6 +271,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certificates/{cert_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Certificate
+         * @description Delete the certificate and its private key from CertSilo. It is not revoked.
+         */
+        delete: operations["delete_certificate_api_certificates__cert_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Certificate
+         * @description Switch the DNS provider. Takes effect at the next issuance or renewal.
+         */
+        patch: operations["update_certificate_api_certificates__cert_id__patch"];
+        trace?: never;
+    };
+    "/api/certificates/{cert_id}/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry Run
+         * @description Test the DNS-01 flow against the Let's Encrypt staging CA. The result is discarded.
+         */
+        post: operations["dry_run_api_certificates__cert_id__dry_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certificates/{cert_id}/renew": {
         parameters: {
             query?: never;
@@ -173,6 +326,40 @@ export interface paths {
         put?: never;
         /** Renew Certificate */
         post: operations["renew_certificate_api_certificates__cert_id__renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Audit Logs */
+        get: operations["list_audit_logs_api_audit_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get System Overview */
+        get: operations["get_system_overview_api_system_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -214,6 +401,44 @@ export interface components {
             /** Eab Kid */
             eab_kid: string | null;
         };
+        /** AuditLogOut */
+        AuditLogOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Actor */
+            actor: string;
+            /** Action */
+            action: string;
+            /** Target Type */
+            target_type: string | null;
+            /** Target Id */
+            target_id: string | null;
+            /** Success */
+            success: boolean;
+            /** Ip */
+            ip: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+        };
+        /** AuditLogPage */
+        AuditLogPage: {
+            /** Items */
+            items: components["schemas"]["AuditLogOut"][];
+            /** Total */
+            total: number;
+        };
         /** CertificateCreate */
         CertificateCreate: {
             /** Name */
@@ -223,8 +448,9 @@ export interface components {
             /**
              * Key Type
              * @default EC384
+             * @enum {string}
              */
-            key_type: string;
+            key_type: "EC256" | "EC384" | "RSA2048" | "RSA3072" | "RSA4096" | "RSA8192" | "MLDSA44" | "MLDSA65" | "MLDSA87";
             /**
              * Acme Account Id
              * Format: uuid
@@ -235,6 +461,11 @@ export interface components {
              * Format: uuid
              */
             dns_provider_id: string;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
         };
         /** CertificateOut */
         CertificateOut: {
@@ -254,11 +485,8 @@ export interface components {
              * Format: uuid
              */
             acme_account_id: string;
-            /**
-             * Dns Provider Id
-             * Format: uuid
-             */
-            dns_provider_id: string;
+            /** Dns Provider Id */
+            dns_provider_id: string | null;
             /** Status */
             status: string;
             /** Not After */
@@ -267,6 +495,20 @@ export interface components {
             last_run_at: string | null;
             /** Last Error */
             last_error: string | null;
+            /** Dry Run Status */
+            dry_run_status: ("pending" | "passed" | "failed") | null;
+            /** Dry Run At */
+            dry_run_at: string | null;
+            /** Dry Run Error */
+            dry_run_error: string | null;
+        };
+        /** CertificateUpdate */
+        CertificateUpdate: {
+            /**
+             * Dns Provider Id
+             * Format: uuid
+             */
+            dns_provider_id: string;
         };
         /** DnsFieldOut */
         DnsFieldOut: {
@@ -317,10 +559,60 @@ export interface components {
                 [key: string]: components["schemas"]["DnsFieldOut"];
             };
         };
+        /**
+         * DnsProviderUpdate
+         * @description The storage location and the lego provider cannot change; create a new one instead.
+         */
+        DnsProviderUpdate: {
+            /** Name */
+            name: string;
+            /** Fields */
+            fields: {
+                [key: string]: string | null;
+            };
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** LegoEnvVarOut */
+        LegoEnvVarOut: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+        };
+        /** LegoProviderOut */
+        LegoProviderOut: {
+            /**
+             * Code
+             * @example route53
+             */
+            code: string;
+            /**
+             * Name
+             * @example Amazon Route 53
+             */
+            name: string;
+            /** Credentials */
+            credentials: components["schemas"]["LegoEnvVarOut"][];
+            /** Options */
+            options: components["schemas"]["LegoEnvVarOut"][];
+        };
+        /** LoginRequest */
+        LoginRequest: {
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
+        };
+        /** PasswordChange */
+        PasswordChange: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
         };
         /** SecretManagerCreate */
         SecretManagerCreate: {
@@ -377,6 +669,37 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** SystemComponent */
+        SystemComponent: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "missing" | "error";
+            /** Version */
+            version: string | null;
+        };
+        /** SystemOverview */
+        SystemOverview: {
+            /** Components */
+            components: components["schemas"]["SystemComponent"][];
+        };
+        /** UserOut */
+        UserOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
+            /** Last Login At */
+            last_login_at: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -421,6 +744,126 @@ export interface operations {
             };
         };
     };
+    login_api_auth_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    me_api_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_password_api_auth_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_types_api_secret_managers_types_get: {
         parameters: {
             query?: never;
@@ -437,6 +880,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecretManagerType"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -457,6 +909,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecretManagerOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -607,6 +1068,15 @@ export interface operations {
                     "application/json": components["schemas"]["DnsProviderOut"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     create_provider_api_dns_providers_post: {
@@ -629,6 +1099,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DnsProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_lego_providers_api_dns_providers_types_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegoProviderOut"][];
                 };
             };
             /** @description Validation Error */
@@ -671,6 +1170,41 @@ export interface operations {
             };
         };
     };
+    update_provider_api_dns_providers__provider_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DnsProviderUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_accounts_api_acme_accounts_get: {
         parameters: {
             query?: never;
@@ -687,6 +1221,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcmeAccountOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -724,6 +1267,35 @@ export interface operations {
             };
         };
     };
+    delete_account_api_acme_accounts__account_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_certificates_api_certificates_get: {
         parameters: {
             query?: never;
@@ -740,6 +1312,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CertificateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -777,6 +1358,101 @@ export interface operations {
             };
         };
     };
+    delete_certificate_api_certificates__cert_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_certificate_api_certificates__cert_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dry_run_api_certificates__cert_id__dry_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     renew_certificate_api_certificates__cert_id__renew_post: {
         parameters: {
             query?: {
@@ -797,6 +1473,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_logs_api_audit_logs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                /** @description exact action, or a prefix ending in '.' (e.g. auth.) */
+                action?: string | null;
+                actor?: string | null;
+                target_type?: string | null;
+                target_id?: string | null;
+                success?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_system_overview_api_system_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemOverview"];
                 };
             };
             /** @description Validation Error */
