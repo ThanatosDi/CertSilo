@@ -2,6 +2,8 @@
 .git
 .env
 **/.env
+# Host database files (bind mount); never send them to the build
+data
 docs
 
 # Python

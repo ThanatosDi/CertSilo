@@ -1,25 +1,7 @@
-# Local development: builds the image once from source and shares it with worker / beat.
+# Local development: builds the image from source.
 #   docker compose -f compose.dev.yml up -d --build
 # Separate project name, so its containers / volumes never mix with compose.yml.
 name: certsilo-dev
-
-x-backend: &backend
-  image: certsilo:dev
-  # Built by the api service; worker / beat reuse the local tag instead of pulling.
-  pull_policy: never
-  environment:
-    CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
-    CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
-    CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
-    # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
-    CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
-    CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
-    CERTSILO_REDIS_URL: redis://redis:6379/0
-  depends_on:
-    db:
-      condition: service_healthy
-    redis:
-      condition: service_started
 
 services:
   db:
@@ -32,9 +14,12 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - pg-data:/var/lib/postgresql/data
+      # Host directory (bind mount). Override with CERTSILO_PG_DATA_DIR in .env.
+      - ${CERTSILO_PG_DATA_DIR:-./data/postgres}:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U certsilo -d certsilo"]
+      # TCP, not the Unix socket: during first-time init the entrypoint runs a temporary
+      # socket-only server, which would otherwise report healthy before port 5432 is open.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U certsilo -d certsilo"]
       interval: 5s
       retries: 10
 
@@ -43,12 +28,35 @@ services:
     ports:
       - "127.0.0.1:6379:6379"
 
-  # The only service with a build section: produces certsilo:dev.
-  api:
-    <<: *backend
+  # One container runs the API + Vue SPA (/api and /), the Celery worker and Celery beat
+  # (see backend/src/certsilo/serve.py). If one of them dies the container exits.
+  # Runs `alembic upgrade head` on startup, before it starts serving requests.
+  # Do not scale it: every replica would also run beat and queue duplicate renewals.
+  certsilo:
+    image: certsilo:dev
     build: .
+    # Time for a running issuance to finish on `docker stop`.
+    stop_grace_period: 60s
+    environment:
+      CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
+      CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
+      CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
+      CERTSILO_WORKER_CONCURRENCY: ${CERTSILO_WORKER_CONCURRENCY:-2}
+      # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
+      CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
+      CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
+      CERTSILO_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
     ports:
       - "8080:8000"
+    volumes:
+      - lego-data:/data/lego
+      # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN
+      # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -56,31 +64,6 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 5
-    volumes:
-      - lego-data:/data/lego:ro
-      # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN
-      # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
-
-  worker:
-    <<: *backend
-    command: ["celery", "-A", "certsilo.worker.celery_app", "worker", "--loglevel=info"]
-    # Healthy api = migrations applied.
-    depends_on:
-      api:
-        condition: service_healthy
-    volumes:
-      - lego-data:/data/lego
-      # Proton Pass (optional): same mount as api
-      # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
-
-  beat:
-    <<: *backend
-    command: ["celery", "-A", "certsilo.worker.celery_app", "beat", "--loglevel=info",
-              "--schedule", "/tmp/celerybeat-schedule"]
-    depends_on:
-      api:
-        condition: service_healthy
 
 volumes:
-  pg-data:
   lego-data:

@@ -1,4 +1,7 @@
 .env
+
+# Host data (compose bind mounts)
+/data/
 .DS_Store
 
 # Python

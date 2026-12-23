@@ -1,5 +1,5 @@
 # Build context: repo root. One image serves the Vue SPA and the API (FastAPI),
-# and also runs migrate / worker / beat.
+# and the same container also runs the Celery worker and beat (certsilo.serve).
 
 # ---- frontend build ----
 FROM node:24-slim AS web
@@ -52,4 +52,5 @@ RUN useradd --system --uid 10001 certsilo \
 USER certsilo
 EXPOSE 8000
 # Behind a TLS-terminating proxy, add --proxy-headers --forwarded-allow-ips=<proxy ip>.
-CMD ["uvicorn", "certsilo.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# (extra arguments of certsilo.serve are passed to uvicorn).
+CMD ["python", "-m", "certsilo.serve"]

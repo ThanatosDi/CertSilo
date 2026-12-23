@@ -27,10 +27,13 @@ class Settings(BaseSettings):
     lego_timeout_seconds: int = 600
 
     # Proton Pass CLI. Not bundled: download the Linux build yourself and mount it into
-    # the api / worker containers at this absolute path.
+    # the container at this absolute path.
     proton_pass_bin: Path = Path("/usr/local/bin/pass-cli")
     # Parent dir of the short-lived per-call session dirs (+ the lock file).
     proton_pass_home: Path = Path("/data/proton-pass")
+
+    # Certificates issued / renewed in parallel (Celery worker processes). Used by certsilo.serve.
+    worker_concurrency: int = Field(default=2, ge=1)
 
     # Renewal scan (Celery Beat)
     renew_scan_hour: int = 3
