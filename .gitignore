@@ -2,6 +2,9 @@
 
 # Host data (compose bind mounts)
 /data/
+
+# Locally downloaded binaries (e.g. pass-cli)
+/.bin/
 .DS_Store
 
 # Python

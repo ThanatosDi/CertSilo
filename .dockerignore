@@ -4,6 +4,8 @@
 **/.env
 # Host database files (bind mount); never send them to the build
 data
+# Locally downloaded binaries (e.g. pass-cli); mounted, never built in
+.bin
 docs
 
 # Python
