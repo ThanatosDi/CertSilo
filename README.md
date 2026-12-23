@@ -11,7 +11,7 @@ SSL/TLS 憑證管理平台。底層使用 [go-acme/lego](https://github.com/go-a
 | 檔案 | 用途 |
 |---|---|
 | `compose.yml` | 正式環境範例：直接使用已發布的 image，不含 build（image 尚未 push，`image:` 目前留空，填入後才能啟動） |
-| `compose.dev.yml` | 開發用：從原始碼 build 一次 `certsilo:dev`，`api`、`worker`、`beat` 共用；db / redis 開放在 `127.0.0.1` 給本機後端使用 |
+| `compose.dev.yml` | 開發用：從原始碼 build `certsilo:dev`；db / redis 開放在 `127.0.0.1` 給本機後端使用 |
 
 ```bash
 cp .env.example .env
@@ -26,11 +26,22 @@ docker compose up -d
 
 開啟 http://localhost:8080 。API 文件在 http://localhost:8080/docs 。
 
-單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy（uvicorn 需加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`）。
+第一次啟動後建立登入帳號（密碼至少 12 字元，從提示輸入，不會出現在 shell history）：
 
-資料庫 migration 由 `api` 在 FastAPI 啟動時執行（`alembic upgrade head`，Postgres advisory lock 防止多個 worker 同時執行），完成後才開始服務；`worker`、`beat` 等 `api` healthy 才啟動。
+```bash
+docker compose exec certsilo certsilo user create admin
+# 其他指令：certsilo user set-password | disable | enable | list
+```
 
-> **備份**：資料庫 + `CERTSILO_ENCRYPTION_KEY` 必須一起備份，缺一樣加密資料就無法解開。
+單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy，並在 `certsilo` service 加 `command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy ip>"]`（`certsilo.serve` 會把參數轉給 uvicorn）。
+
+共三個 container：`db`、`redis`、`certsilo`。`certsilo` 由 `certsilo.serve` 同時執行 API、Celery worker 與 beat；任一個 process 結束，整個 container 就會結束並由 restart policy 重啟。同時簽發數量由 `CERTSILO_WORKER_CONCURRENCY` 控制（預設 2）。不要 scale `certsilo`，否則每個副本都會執行 beat、重複排入續期。
+
+資料庫 migration 由 API 在 FastAPI 啟動時執行（`alembic upgrade head`，Postgres advisory lock 防止多個 worker 同時執行），完成後才開始服務；worker 與 beat 等 API 可回應後才啟動。
+
+PostgreSQL 資料存在 host 目錄 `./data/postgres`（bind mount，可用 `.env` 的 `CERTSILO_PG_DATA_DIR` 改位置），`docker compose down -v` 不會刪除它。`POSTGRES_PASSWORD` 只在第一次初始化時生效：之後改密碼要在資料庫內 `ALTER USER`，或刪除該目錄重新初始化（資料會全部消失）。
+
+> **備份**：資料庫 + `CERTSILO_ENCRYPTION_KEY` 必須一起備份，缺一樣加密資料就無法解開。建議用 `docker compose exec db pg_dump -U certsilo certsilo > backup.sql`；直接複製 `data/postgres` 需先停止 `db`。
 
 ## 本機開發
 
@@ -56,6 +67,20 @@ cd backend && CERTSILO_STATIC_DIR=../frontend/dist uv run uvicorn certsilo.main:
 cd backend && uv run pytest && uv run ruff check .
 cd frontend && pnpm build
 ```
+
+## 登入與 Audit log
+
+- **登入**：Session cookie（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`）。Cookie 只放隨機 token，DB 只存其 SHA-256；登出即刪除伺服器端 session。閒置 `CERTSILO_SESSION_TTL_HOURS`（預設 12）小時後失效，每次請求自動延長。
+- **帳號**：只能用 CLI 建立（`certsilo user ...`），目前所有帳號權限相同。密碼以 Argon2id 雜湊。變更密碼會登出該帳號的其他 session；CLI 重設密碼或停用帳號會登出全部 session。
+- **登入節流**：同一帳號或同一 IP 在 15 分鐘內失敗 5 次即暫時拒絕（HTTP 429）。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
+- **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
+- **Audit log**：登入 / 登出 / 變更密碼、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。
+
+## 測試簽發與刪除 DNS Provider
+
+- **測試簽發（dry run）**：用 Let's Encrypt staging 跑完整 DNS-01 流程，產生的憑證直接丟棄，不影響現有憑證。不論憑證使用哪個 CA 都用 Let's Encrypt staging，所以驗證的是網域與 DNS 認證，不含該 CA 的帳號 / EAB。以「建立並測試簽發」建立的憑證狀態為「未簽發」，不會被每日掃描簽發，需手動按「正式簽發」。
+- **刪除 DNS Provider**：使用它的憑證會保留，但無法再續期，每日掃描也會跳過；編輯憑證改選其他 provider 即可恢復。
+- **刪除憑證**：同時刪除磁碟上的憑證與私鑰，不會向 CA 撤銷。簽發進行中時拒絕刪除。
 
 ## 加密設計
 
@@ -85,15 +110,15 @@ CERTSILO_ENCRYPTION_KEY（任意字串，≥16 字元，未設定則拒絕啟動
 
 Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session：每次讀取都在臨時目錄開一個私有 session（login → `item view` → `logout --force` → 刪除目錄），所以不受 session 2 小時期限影響，也不會在磁碟留下 session / key。PAT 本身有強制期限（`pass-cli pat create --expiration`，最長 `1y`）；`pat renew` 會產生新的 token 字串，需更新到 CertSilo（目前只能透過 API `PATCH /api/secret-managers/{id}`）。
 
-啟用 Proton Pass：image 不內建 `pass-cli`，請自行下載並 mount 進 `api` 與 `worker`：
+啟用 Proton Pass：image 不內建 `pass-cli`，請自行下載並 mount 進 `certsilo` container：
 
 1. 從 [versions.json](https://proton.me/download/pass-cli/versions.json) 下載與容器架構相符的 **Linux** 版（`x86_64` / `aarch64`），核對 sha256，`chmod +x`
-2. 在 `compose.yml`（或 `compose.dev.yml`）的 `api`、`worker` 取消註解 volume，例如 `/opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro`
+2. 在 `compose.yml`（或 `compose.dev.yml`）的 `certsilo` 取消註解 volume，例如 `/opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro`
 3. 若容器內路徑不是 `/usr/local/bin/pass-cli`，在 `.env` 設定 `CERTSILO_PROTON_PASS_BIN`（必須是絕對路徑）
 
 未 mount 時 Web UI 會將 Proton Pass 標示為「未安裝」。
 
-新增 provider：在 `backend/src/certsilo/secrets/providers/` 新增模組，繼承 `ExternalSecretBackend`、加上 `@register`，並在該資料夾的 `__init__.py` import。
+新增 provider：在 `backend/src/certsilo/secrets/providers/` 新增模組，繼承 `ExternalSecretBackend`、加上 `@register`，使用 SDK 時設定 `distribution`（PyPI 套件名，系統總覽會顯示版本），並在該資料夾的 `__init__.py` import。
 
 ## 目錄結構
 
@@ -104,6 +129,8 @@ backend/
     secrets/        base.py · registry.py · fernet.py · resolver.py
       providers/    proton_pass · gcp_secret_manager · onepassword · bitwarden
     lego/runner.py  lego v5 CLI 呼叫（secrets 只走 env，不走 argv）
+    lego/providers.py  由 `lego dnshelp` 取得支援的 DNS provider 清單
+    serve.py        單一 container 的啟動程式（API + worker + beat）
     worker/         Celery app + tasks（簽發 / 續期 / 每日掃描）
     crypto.py       Argon2id + HKDF + Fernet
     bootstrap.py    啟動時導出 root key 並驗證
@@ -112,7 +139,7 @@ backend/
   migrations/       Alembic
   tests/
 frontend/
-  src/views/        憑證 · DNS Providers · Secret Managers
+  src/views/        憑證 · DNS Providers · ACME 帳號 · 系統設定（Secret Managers · Audit log · 系統總覽）
   src/lib/api.ts    openapi-fetch client（型別由後端 OpenAPI 產生）
 ```
 

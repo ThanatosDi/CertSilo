@@ -174,7 +174,7 @@
         <rect x="420" y="90" width="200" height="140" rx="8" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
         <text x="520" y="114" fill="white" font-size="12" font-weight="600" text-anchor="middle">API Server</text>
         <text x="520" y="130" fill="#94a3b8" font-size="9" text-anchor="middle">Python · FastAPI :8000</text>
-        <text x="520" y="152" fill="#94a3b8" font-size="8" text-anchor="middle">• Auth (JWT / Session)</text>
+        <text x="520" y="152" fill="#94a3b8" font-size="8" text-anchor="middle">• Auth (Session) · Audit log</text>
         <text x="520" y="166" fill="#94a3b8" font-size="8" text-anchor="middle">• Domains / Certificates</text>
         <text x="520" y="180" fill="#94a3b8" font-size="8" text-anchor="middle">• DNS Credentials</text>
         <text x="520" y="194" fill="#94a3b8" font-size="8" text-anchor="middle">• ACME Accounts</text>
@@ -297,7 +297,7 @@
       <div class="card">
         <div class="card-header"><div class="card-dot emerald"></div><h3>Backend</h3></div>
         <ul>
-          <li>• FastAPI 處理 REST、驗證、權限</li>
+          <li>• FastAPI 處理 REST、Session 登入驗證</li>
           <li>• 簽發屬長時任務 → 丟 Redis queue</li>
           <li>• Worker 執行 lego、回寫 job 狀態</li>
           <li>• Celery Beat 每日掃描 30 天內到期憑證</li>
@@ -317,7 +317,7 @@
         <ul>
           <li>• CERTSILO_ENCRYPTION_KEY 必填（任意字串），未設定則拒絕啟動</li><li>• 啟動時 Argon2id(安裝 salt) 導出 root key，僅存記憶體</li><li>• 每筆 HKDF(隨機 salt, info=table:id:field) 導出 Fernet key，綁定 row / 欄位</li><li>• 密文格式 v1:key_id:salt:fernet_token</li><li>• fernet：DNS key 直接加密，DB 存密文</li><li>• 外部 secret manager 連線認證於 Web UI 設定，同樣以 fernet 加密保存</li><li>• 外部 backend：使用者自行存入 vault，CertSilo 只存 ref、只需讀取權限</li>
           <li>• 私鑰只存 volume，API 下載需授權</li>
-          <li>• 所有簽發 / 撤銷寫入 audit log</li>
+          <li>• Session cookie 登入（HttpOnly · SameSite=Strict · Secure），DB 只存 token SHA-256；同帳號 / IP 失敗過多暫時拒絕</li><li>• 登入、設定變更、簽發 / 續期寫入 audit log（不含密鑰內容）</li>
           <li>• FastAPI 同時提供 SPA 與 /api（無 Nginx）；HTTPS 由外部 TLS proxy 處理，DB / Redis 不對外</li>
         </ul>
       </div>

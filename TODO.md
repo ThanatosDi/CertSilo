@@ -2,12 +2,15 @@
 
 ## 待實作
 
-- [ ] 登入 / 權限：目前 API 無驗證，勿對外開放（`backend/src/certsilo/api/deps.py`）
-- [ ] 前端：新增憑證表單（ACME account + DNS provider + domains，`frontend/src/views/CertificatesView.vue`）
-- [ ] 前端：新增 ACME account 表單（含 EAB）
+- [ ] 編輯憑證的網域 / 金鑰類型 / ACME account（目前只能換 DNS Provider，其餘需刪除重建）
+- [ ] 撤銷憑證（刪除憑證不會向 CA 撤銷）
 - [ ] 前端：Secret manager 編輯（更換認證，例如 Proton Pass PAT renew 後的新 token；API `PATCH` 已支援）
 
 ## 晚點實作
+
+- [ ] 角色權限：目前所有帳號權限相同（例如唯讀帳號、限制誰能看私鑰）
+- [ ] Web UI 使用者管理：目前只能用 `certsilo user` CLI
+- [ ] Audit log 保留期限 / 清理：目前永久保留
 
 - [ ] 通知（Email / Slack / Webhook）：簽發 / 續期失敗時觸發（`backend/src/certsilo/worker/tasks.py` 的 `TODO: notify`）
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
@@ -26,4 +29,4 @@
 
 ## 已知限制
 
-- Proton Pass 的 session lock 是單一容器內的 file lock；API（測試連線）與 worker 同時登入同一個 PAT 時可能互相等待或失敗
+- Proton Pass 的 session lock 是單一容器內的 file lock：同一個 `certsilo` container 內的 API 與 worker 會互相等待，但不涵蓋其他 container 或主機使用同一個 PAT
