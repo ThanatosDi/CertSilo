@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
 
+from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
 from certsilo.crypto import context_for, get_cipher
 from certsilo.db import SessionLocal
@@ -16,6 +17,21 @@ from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
 
 log = logging.getLogger(__name__)
+
+ISSUE_ACTION = "certificate.issue"
+
+
+def _audit_issue(session, cert: Certificate, force: bool, error: str | None = None) -> None:
+    detail = {"name": cert.name, "domains": cert.domains, "force": force}
+    if error:
+        detail["error"] = error[:500]
+    Auditor(session=session, actor_name=SYSTEM).record(
+        ISSUE_ACTION,
+        target_type="certificate",
+        target_id=cert.id,
+        success=error is None,
+        detail=detail,
+    )
 
 
 @celery_app.task(name="certsilo.worker.tasks.obtain_certificate")
@@ -30,11 +46,11 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             return "missing"
         account = cert.acme_account
         cert.last_run_at = datetime.now(UTC)
-
         try:
             dns_env = resolve_dns_env(cipher, cert.dns_provider)
         except SecretBackendError as exc:
             cert.status, cert.last_error = CertificateStatus.FAILED, f"secret: {exc}"
+            _audit_issue(session, cert, force, cert.last_error)
             session.commit()
             return "failed"
 
@@ -63,12 +79,14 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         if not result.ok:
             cert.status = CertificateStatus.FAILED
             cert.last_error = result.error_summary()
+            _audit_issue(session, cert, force, cert.last_error)
             session.commit()
             # TODO: notify (email / Slack / webhook)
             return "failed"
 
         cert.not_after = read_not_after(certificate_file(settings, req.account_id, cert.name))
         cert.status, cert.last_error = CertificateStatus.VALID, None
+        _audit_issue(session, cert, force)
         session.commit()
         return "ok"
 
@@ -84,7 +102,7 @@ def scan_renewals() -> int:
                     Certificate.not_after.is_(None),
                     Certificate.not_after <= due,
                     Certificate.status == CertificateStatus.FAILED,
-                )
+                ),
             )
         ).all()
     for cert_id in ids:

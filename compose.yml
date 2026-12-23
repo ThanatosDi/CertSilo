@@ -42,6 +42,8 @@ services:
       CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
       CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
       CERTSILO_REDIS_URL: redis://redis:6379/0
+      # Session cookie is HTTPS-only. Serve CertSilo behind a TLS-terminating proxy.
+      CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-true}
     depends_on:
       db:
         condition: service_healthy

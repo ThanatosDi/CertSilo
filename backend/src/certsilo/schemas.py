@@ -119,3 +119,43 @@ class CertificateOut(ORM):
     not_after: datetime | None
     last_run_at: datetime | None
     last_error: str | None
+
+
+# --- Auth ----------------------------------------------------------------------
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class UserOut(ORM):
+    id: uuid.UUID
+    username: str
+    last_login_at: datetime | None
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=1024)
+
+
+# --- Audit log -------------------------------------------------------------------
+
+
+class AuditLogOut(ORM):
+    id: uuid.UUID
+    created_at: datetime
+    actor_id: uuid.UUID | None
+    actor: str
+    action: str
+    target_type: str | None
+    target_id: str | None
+    success: bool
+    ip: str | None
+    detail: dict[str, Any]
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLogOut]
+    total: int

@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -106,3 +106,69 @@ class Certificate(TimestampMixin, Base):
 
     acme_account: Mapped[AcmeAccount] = relationship()
     dns_provider: Mapped[DnsProvider] = relationship()
+
+
+# --- Auth ----------------------------------------------------------------------
+
+
+class User(TimestampMixin, Base):
+    """A Web UI / API user. Created with the ``certsilo user`` CLI."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    username: Mapped[str] = mapped_column(String(100), unique=True)  # stored lowercase
+    password_hash: Mapped[str] = mapped_column(String(255))  # Argon2id (argon2-cffi)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserSession(Base):
+    """Server-side login session. The cookie holds a random token; only its SHA-256 is stored."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ip: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+
+    user: Mapped[User] = relationship()
+
+
+# --- Audit log -------------------------------------------------------------------
+
+
+class AuditLog(Base):
+    """Append-only record of who did what. ``detail`` must never contain secret values."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_created_at", "created_at"),
+        Index("ix_audit_logs_target", "target_type", "target_id"),
+        # Login throttling: recent failures per username / per IP.
+        Index("ix_audit_logs_action_actor", "action", "actor"),
+        Index("ix_audit_logs_action_ip", "action", "ip"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # Python-side default: PostgreSQL now() is the transaction start, identical for every row
+    # written in one transaction, which would make ordering ambiguous.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
+    )
+    # NULL for system / CLI actions and failed logins; kept when the user is deleted.
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Username snapshot, "system" (worker) or "cli"; the attempted username for failed logins.
+    actor: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(64))  # e.g. certificate.create
+    target_type: Mapped[str | None] = mapped_column(String(64))
+    target_id: Mapped[str | None] = mapped_column(String(64))
+    success: Mapped[bool] = mapped_column(default=True)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)

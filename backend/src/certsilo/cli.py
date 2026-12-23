@@ -1,0 +1,135 @@
+"""Admin CLI: ``certsilo user create|set-password|disable|enable|list``.
+
+In Docker: ``docker compose exec certsilo certsilo user create admin``.
+Passwords are read from a TTY prompt, or from stdin with ``--password-stdin``;
+never from argv (it would show up in ``ps`` and shell history).
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import sys
+
+from sqlalchemy import select
+
+from certsilo import auth
+from certsilo.audit import CLI, Auditor
+from certsilo.config import get_settings
+from certsilo.db import SessionLocal
+from certsilo.migrate import upgrade_db
+from certsilo.models import User
+
+
+def _read_password(from_stdin: bool) -> str:
+    if from_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        password = getpass.getpass("Password: ")
+        if getpass.getpass("Repeat password: ") != password:
+            raise SystemExit("error: passwords do not match")
+    try:
+        auth.check_password_policy(password)
+    except auth.PasswordPolicyError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    return password
+
+
+def _get_user(session, username: str) -> User:
+    user = auth.get_user_by_username(session, username)
+    if user is None:
+        raise SystemExit(f"error: user {auth.normalize_username(username)!r} not found")
+    return user
+
+
+def cmd_create(args: argparse.Namespace) -> None:
+    password = _read_password(args.password_stdin)
+    with SessionLocal() as session:
+        try:
+            user = auth.create_user(session, args.username, password)
+        except ValueError as exc:
+            raise SystemExit(f"error: {exc}") from exc
+        Auditor(session=session, actor_name=CLI).record(
+            "user.create", target_type="user", target_id=user.id, detail={"username": user.username}
+        )
+        session.commit()
+        print(f"created user {user.username!r}")
+
+
+def cmd_set_password(args: argparse.Namespace) -> None:
+    password = _read_password(args.password_stdin)
+    with SessionLocal() as session:
+        user = _get_user(session, args.username)
+        auth.set_password(session, user, password)
+        Auditor(session=session, actor_name=CLI).record(
+            "user.set_password",
+            target_type="user",
+            target_id=user.id,
+            detail={"username": user.username},
+        )
+        session.commit()
+        print(f"password updated for {user.username!r}; all of its sessions were signed out")
+
+
+def _set_active(args: argparse.Namespace, active: bool) -> None:
+    with SessionLocal() as session:
+        user = _get_user(session, args.username)
+        user.is_active = active
+        if not active:
+            auth.revoke_user_sessions(session, user)
+        Auditor(session=session, actor_name=CLI).record(
+            "user.enable" if active else "user.disable",
+            target_type="user",
+            target_id=user.id,
+            detail={"username": user.username},
+        )
+        session.commit()
+        print(f"user {user.username!r} {'enabled' if active else 'disabled'}")
+
+
+def cmd_list(_args: argparse.Namespace) -> None:
+    with SessionLocal() as session:
+        for user in session.scalars(select(User).order_by(User.username)):
+            state = "active" if user.is_active else "disabled"
+            last = user.last_login_at.isoformat() if user.last_login_at else "never"
+            print(f"{user.username}\t{state}\tlast login: {last}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="certsilo", description="CertSilo admin CLI")
+    groups = parser.add_subparsers(dest="group", required=True)
+
+    user = groups.add_parser("user", help="manage Web UI users").add_subparsers(
+        dest="command", required=True
+    )
+    for name, func, help_ in [
+        ("create", cmd_create, "create a user"),
+        ("set-password", cmd_set_password, "reset a user's password (signs it out)"),
+    ]:
+        p = user.add_parser(name, help=help_)
+        p.add_argument("username")
+        p.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+        p.set_defaults(func=func)
+
+    p = user.add_parser("disable", help="disable a user and sign it out")
+    p.add_argument("username")
+    p.set_defaults(func=lambda a: _set_active(a, False))
+
+    p = user.add_parser("enable", help="re-enable a user")
+    p.add_argument("username")
+    p.set_defaults(func=lambda a: _set_active(a, True))
+
+    p = user.add_parser("list", help="list users")
+    p.set_defaults(func=cmd_list)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    # The users table may not exist yet if the API has never started.
+    upgrade_db(get_settings().database_url)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

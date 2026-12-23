@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
-from certsilo.api.deps import CipherDep, SessionDep
+from certsilo.api.deps import AuditDep, CipherDep, SessionDep
 from certsilo.models import Certificate, DnsProvider, SecretManager
 from certsilo.schemas import DnsProviderCreate, DnsProviderOut
 from certsilo.secrets import fernet
@@ -20,7 +20,9 @@ def list_providers(session: SessionDep):
 
 
 @router.post("", response_model=DnsProviderOut, status_code=status.HTTP_201_CREATED)
-def create_provider(body: DnsProviderCreate, session: SessionDep, cipher: CipherDep):
+def create_provider(
+    body: DnsProviderCreate, session: SessionDep, cipher: CipherDep, audit: AuditDep
+):
     provider_id = uuid.uuid4()
 
     if body.secret_manager_id is None:
@@ -55,16 +57,34 @@ def create_provider(body: DnsProviderCreate, session: SessionDep, cipher: Cipher
         fields=fields,
     )
     session.add(provider)
+    audit.record(
+        "dns_provider.create",
+        target_type="dns_provider",
+        target_id=provider_id,
+        detail={
+            "name": body.name,
+            "lego_provider": body.lego_provider,
+            "secret_manager_id": str(body.secret_manager_id) if body.secret_manager_id else None,
+            # Env var names only, never values.
+            "fields": sorted(body.fields),
+        },
+    )
     session.commit()
     return DnsProviderOut.from_model(provider)
 
 
 @router.delete("/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_provider(provider_id: uuid.UUID, session: SessionDep):
+def delete_provider(provider_id: uuid.UUID, session: SessionDep, audit: AuditDep):
     provider = session.get(DnsProvider, provider_id)
     if provider is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "DNS provider not found")
     if session.scalar(select(Certificate.id).where(Certificate.dns_provider_id == provider_id)):
         raise HTTPException(status.HTTP_409_CONFLICT, "DNS provider is used by certificates")
     session.delete(provider)
+    audit.record(
+        "dns_provider.delete",
+        target_type="dns_provider",
+        target_id=provider_id,
+        detail={"name": provider.name, "lego_provider": provider.lego_provider},
+    )
     session.commit()

@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
     redis_url: str = "redis://localhost:6379/0"
 
+    # Login sessions (HttpOnly cookie). Idle timeout: each request extends the session.
+    session_ttl_hours: int = 12
+    # Keep True in production (HTTPS). Set False only for plain-HTTP access other than localhost.
+    cookie_secure: bool = True
+    # Login throttling: max failed logins per username and per IP within the window.
+    login_max_failures: int = 5
+    login_failure_window_minutes: int = 15
+
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
     # index.html. Leave unset in local dev, where Vite serves the frontend.
     static_dir: Path | None = None
