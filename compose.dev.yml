@@ -1,25 +1,24 @@
 # Local development: builds the image from source.
 #   docker compose -f compose.dev.yml up -d --build
 # Separate project name, so its containers / volumes never mix with compose.yml.
-name: certsilo-dev
 
 services:
   db:
     image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: certsilo
-      POSTGRES_USER: certsilo
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     # Exposed so a backend run on the host (uv run uvicorn ...) can reach it.
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       # Host directory (bind mount). Override with CERTSILO_PG_DATA_DIR in .env.
       - ${CERTSILO_PG_DATA_DIR:-./data/postgres}:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: certsilo
+      POSTGRES_USER: certsilo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     healthcheck:
       # TCP, not the Unix socket: during first-time init the entrypoint runs a temporary
       # socket-only server, which would otherwise report healthy before port 5432 is open.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U certsilo -d certsilo"]
+      test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U certsilo -d certsilo" ]
       interval: 5s
       retries: 10
 
@@ -35,19 +34,6 @@ services:
   certsilo:
     image: certsilo:dev
     build: .
-    # Time for a running issuance to finish on `docker stop`.
-    stop_grace_period: 60s
-    environment:
-      CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
-      CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
-      CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
-      CERTSILO_WORKER_CONCURRENCY: ${CERTSILO_WORKER_CONCURRENCY:-2}
-      # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
-      CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
-      CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
-      CERTSILO_REDIS_URL: redis://redis:6379/0
-      # Plain HTTP in development (http://<host>:8080); keep true in production.
-      CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-false}
     depends_on:
       db:
         condition: service_healthy
@@ -59,13 +45,27 @@ services:
       - lego-data:/data/lego
       # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN
       # - /opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro
+    environment:
+      CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
+      CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
+      CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
+      CERTSILO_WORKER_CONCURRENCY: ${CERTSILO_WORKER_CONCURRENCY:-2}
+      # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
+      CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
+      CERTSILO_DATABASE_URL: postgresql+psycopg://certsilo:${POSTGRES_PASSWORD}@db:5432/certsilo
+      CERTSILO_REDIS_URL: redis://redis:6379/0
+      # Plain HTTP in development (http://<host>:8080); keep true in production.
+      CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-false}
     healthcheck:
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" ]
       interval: 10s
       timeout: 5s
       start_period: 30s
       retries: 5
+    # Time for a running issuance to finish on `docker stop`.
+    stop_grace_period: 60s
 
 volumes:
   lego-data:
+
+name: certsilo-dev
