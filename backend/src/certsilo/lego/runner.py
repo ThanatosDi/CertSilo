@@ -68,6 +68,18 @@ def certificate_file(settings: Settings, account_id: str, cert_name: str) -> Pat
     return account_path(settings, account_id) / "certificates" / f"{cert_name}.crt"
 
 
+# Everything lego may write for one certificate (cmd/internal/storage in lego 5.9).
+_CERTIFICATE_SUFFIXES = (".crt", ".issuer.crt", ".key", ".json", ".pem", ".pfx")
+
+
+def remove_certificate_files(settings: Settings, account_id: str, cert_name: str) -> None:
+    """Delete a certificate and its private key from disk."""
+    # Exact names, not a glob: "example.com.*" would also match "example.com.tw.key".
+    directory = account_path(settings, account_id) / "certificates"
+    for suffix in _CERTIFICATE_SUFFIXES:
+        (directory / f"{cert_name}{suffix}").unlink(missing_ok=True)
+
+
 def build_command(settings: Settings, req: LegoRunRequest) -> list[str]:
     cmd = [
         settings.lego_bin,

@@ -1,13 +1,23 @@
+import shutil
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
-from certsilo.api.deps import AuditDep, CipherDep, SessionDep
+from certsilo.api.deps import AuditDep, CipherDep, SessionDep, SettingsDep
+from certsilo.config import Settings
 from certsilo.crypto import context_for
-from certsilo.models import AcmeAccount, Certificate
-from certsilo.schemas import AcmeAccountCreate, AcmeAccountOut, CertificateCreate, CertificateOut
-from certsilo.worker.tasks import obtain_certificate
+from certsilo.lego.runner import account_path, remove_certificate_files
+from certsilo.models import AcmeAccount, Certificate, CertificateStatus, DnsProvider
+from certsilo.schemas import (
+    AcmeAccountCreate,
+    AcmeAccountOut,
+    CertificateCreate,
+    CertificateOut,
+    CertificateUpdate,
+)
+from certsilo.worker.tasks import dry_run_certificate, obtain_certificate
 
 router = APIRouter(tags=["certificates"])
 
@@ -44,6 +54,30 @@ def create_account(
     return account
 
 
+@router.delete("/acme-accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    account_id: uuid.UUID, session: SessionDep, settings: SettingsDep, audit: AuditDep
+):
+    """Forget the account and delete its key. The account at the CA is not deactivated."""
+    account = session.get(AcmeAccount, account_id)
+    if account is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "ACME account not found")
+    if session.scalar(select(Certificate.id).where(Certificate.acme_account_id == account_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "ACME account is used by certificates")
+    session.delete(account)
+    audit.record(
+        "acme_account.delete",
+        target_type="acme_account",
+        target_id=account_id,
+        detail={"email": account.email, "server": account.server},
+    )
+    session.flush()
+    directory = account_path(settings, str(account_id))
+    if directory.exists():
+        shutil.rmtree(directory)
+    session.commit()
+
+
 @router.get("/certificates", response_model=list[CertificateOut])
 def list_certificates(session: SessionDep):
     return session.scalars(select(Certificate).order_by(Certificate.name)).all()
@@ -51,25 +85,124 @@ def list_certificates(session: SessionDep):
 
 @router.post("/certificates", response_model=CertificateOut, status_code=201)
 def create_certificate(body: CertificateCreate, session: SessionDep, audit: AuditDep):
-    cert = Certificate(id=uuid.uuid4(), **body.model_dump())
+    if session.scalar(select(Certificate.id).where(Certificate.name == body.name)):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"a certificate named {body.name!r} already exists"
+        )
+    if session.get(AcmeAccount, body.acme_account_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown ACME account")
+    if session.get(DnsProvider, body.dns_provider_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown DNS provider")
+    cert = Certificate(id=uuid.uuid4(), **body.model_dump(exclude={"dry_run"}))
+    if body.dry_run:
+        cert.status, cert.dry_run_status = CertificateStatus.DRAFT, "pending"
     session.add(cert)
     audit.record(
         "certificate.create",
         target_type="certificate",
         target_id=cert.id,
-        detail={"name": cert.name, "domains": cert.domains},
+        detail={"name": cert.name, "domains": cert.domains, "dry_run": body.dry_run},
     )
     session.commit()
-    obtain_certificate.delay(str(cert.id))
+    (dry_run_certificate if body.dry_run else obtain_certificate).delay(str(cert.id))
     return cert
+
+
+@router.patch("/certificates/{cert_id}", response_model=CertificateOut)
+def update_certificate(
+    cert_id: uuid.UUID, body: CertificateUpdate, session: SessionDep, audit: AuditDep
+):
+    """Switch the DNS provider. Takes effect at the next issuance or renewal."""
+    cert = session.get(Certificate, cert_id)
+    if cert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+    provider = session.get(DnsProvider, body.dns_provider_id)
+    if provider is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown DNS provider")
+    if cert.dns_provider_id != provider.id:
+        cert.dns_provider_id = provider.id
+        if cert.dry_run_status != "pending":
+            # That result was for the previous provider.
+            cert.dry_run_status = cert.dry_run_at = cert.dry_run_error = None
+        audit.record(
+            "certificate.update",
+            target_type="certificate",
+            target_id=cert_id,
+            detail={"name": cert.name, "dns_provider": provider.name},
+        )
+        session.commit()
+    return cert
+
+
+def _is_running(cert: Certificate, settings: Settings) -> bool:
+    """A task is probably working on it. Time-limited, in case the task was lost."""
+    if CertificateStatus.PENDING not in (cert.status, cert.dry_run_status):
+        return False
+    since = cert.updated_at
+    if since.tzinfo is None:  # SQLite
+        since = since.replace(tzinfo=UTC)
+    return datetime.now(UTC) - since < timedelta(seconds=settings.lego_timeout_seconds + 60)
+
+
+@router.delete("/certificates/{cert_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_certificate(
+    cert_id: uuid.UUID, session: SessionDep, settings: SettingsDep, audit: AuditDep
+):
+    """Delete the certificate and its private key from CertSilo. It is not revoked."""
+    cert = session.get(Certificate, cert_id)
+    if cert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+    if _is_running(cert, settings):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "issuance is in progress; try again when it has finished"
+        )
+    session.delete(cert)
+    audit.record(
+        "certificate.delete",
+        target_type="certificate",
+        target_id=cert_id,
+        detail={"name": cert.name, "domains": cert.domains},
+    )
+    session.flush()
+    # Also needed for correctness: lego would reuse old files for a new one of the same name.
+    remove_certificate_files(settings, str(cert.acme_account_id), cert.name)
+    session.commit()
+
+
+def _renewable(session: SessionDep, cert_id: uuid.UUID) -> Certificate:
+    cert = session.get(Certificate, cert_id)
+    if cert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+    if cert.dns_provider_id is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "the DNS provider of this certificate was deleted"
+        )
+    return cert
+
+
+@router.post("/certificates/{cert_id}/dry-run", status_code=status.HTTP_202_ACCEPTED)
+def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
+    """Test the DNS-01 flow against the Let's Encrypt staging CA. The result is discarded."""
+    cert = _renewable(session, cert_id)
+    cert.dry_run_status, cert.dry_run_error = "pending", None
+    audit.record(
+        "certificate.dry_run_request",
+        target_type="certificate",
+        target_id=cert_id,
+        detail={"name": cert.name},
+    )
+    session.commit()
+    return {"task_id": dry_run_certificate.delay(str(cert_id)).id}
 
 
 @router.post("/certificates/{cert_id}/renew", status_code=status.HTTP_202_ACCEPTED)
 def renew_certificate(
     cert_id: uuid.UUID, session: SessionDep, audit: AuditDep, force: bool = False
 ):
-    if session.get(Certificate, cert_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+    cert = _renewable(session, cert_id)
+    if cert.status == CertificateStatus.DRAFT:
+        cert.status = CertificateStatus.PENDING
+        session.commit()  # before the task starts, so it cannot overwrite the task's result
     task = obtain_certificate.delay(str(cert_id), force=force)
     audit.record(
         "certificate.renew_request",

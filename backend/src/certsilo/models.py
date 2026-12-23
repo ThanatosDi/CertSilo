@@ -83,6 +83,7 @@ class AcmeAccount(TimestampMixin, Base):
 
 
 class CertificateStatus(enum.StrEnum):
+    DRAFT = "draft"  # created for a dry run, never issued; the renewal scan skips it
     PENDING = "pending"
     VALID = "valid"
     FAILED = "failed"
@@ -96,7 +97,8 @@ class Certificate(TimestampMixin, Base):
     domains: Mapped[list[str]] = mapped_column(JSON)
     key_type: Mapped[str] = mapped_column(String(20), default="EC384")
     acme_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("acme_accounts.id"))
-    dns_provider_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("dns_providers.id"))
+    # None: the DNS provider was deleted; the certificate can no longer be renewed.
+    dns_provider_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("dns_providers.id"))
     status: Mapped[CertificateStatus] = mapped_column(
         Enum(CertificateStatus, native_enum=False), default=CertificateStatus.PENDING
     )
@@ -104,8 +106,13 @@ class Certificate(TimestampMixin, Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
 
+    # Last dry run (staging CA, result discarded): pending / passed / failed.
+    dry_run_status: Mapped[str | None] = mapped_column(String(10))
+    dry_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dry_run_error: Mapped[str | None] = mapped_column(Text)
+
     acme_account: Mapped[AcmeAccount] = relationship()
-    dns_provider: Mapped[DnsProvider] = relationship()
+    dns_provider: Mapped[DnsProvider | None] = relationship()
 
 
 # --- Auth ----------------------------------------------------------------------

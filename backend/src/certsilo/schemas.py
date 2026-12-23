@@ -1,10 +1,11 @@
 """API schemas. Responses never include secret values or ciphertext."""
 
+import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class ORM(BaseModel):
@@ -69,6 +70,14 @@ class DnsProviderCreate(BaseModel):
     fields: dict[str, str] = Field(min_length=1, examples=[{"CF_DNS_API_TOKEN": "op://..."}])
 
 
+class DnsProviderUpdate(BaseModel):
+    """The storage location and the lego provider cannot change; create a new one instead."""
+
+    name: str = Field(min_length=1, max_length=100)
+    #: The complete new set of fields. null keeps the stored value of an existing field.
+    fields: dict[str, str | None] = Field(min_length=1)
+
+
 class DnsFieldOut(BaseModel):
     kind: Literal["ciphertext", "ref"]
     ref: str | None = None
@@ -102,9 +111,18 @@ class DnsProviderOut(ORM):
 
 class AcmeAccountCreate(BaseModel):
     email: EmailStr
-    server: str = "letsencrypt"
-    eab_kid: str | None = None
+    #: lego shortcode (letsencrypt, zerossl, ...) or an https directory URL
+    server: str = Field(
+        default="letsencrypt", max_length=255, pattern=r"^(https://\S+|[a-z][a-z0-9-]*)$"
+    )
+    eab_kid: str | None = Field(default=None, max_length=255)
     eab_hmac: str | None = None
+
+    @model_validator(mode="after")
+    def _eab_pair(self) -> Self:
+        if bool(self.eab_kid) != bool(self.eab_hmac):
+            raise ValueError("eab_kid and eab_hmac must be set together")
+        return self
 
 
 class AcmeAccountOut(ORM):
@@ -114,11 +132,43 @@ class AcmeAccountOut(ORM):
     eab_kid: str | None
 
 
+# Supported by lego --key-type.
+KeyType = Literal[
+    "EC256",
+    "EC384",
+    "RSA2048",
+    "RSA3072",
+    "RSA4096",
+    "RSA8192",
+    "MLDSA44",
+    "MLDSA65",
+    "MLDSA87",
+]
+_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+_DOMAIN_RE = re.compile(rf"(\*\.)?({_LABEL}\.)+{_LABEL}")
+
+
 class CertificateCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9._*-]+$")
-    domains: list[str] = Field(min_length=1)
-    key_type: str = "EC384"
+    #: Used as a file name by lego, so no "*" and no leading "." or "-".
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+    domains: list[str] = Field(min_length=1, max_length=100)
+    key_type: KeyType = "EC384"
     acme_account_id: uuid.UUID
+    dns_provider_id: uuid.UUID
+    #: Only test with the staging CA; issue later with POST /certificates/{id}/renew.
+    dry_run: bool = False
+
+    @field_validator("domains")
+    @classmethod
+    def _check_domains(cls, v: list[str]) -> list[str]:
+        domains = list(dict.fromkeys(d.strip().lower() for d in v))
+        for d in domains:
+            if len(d) > 253 or not _DOMAIN_RE.fullmatch(d):
+                raise ValueError(f"invalid domain {d!r} (use punycode for non-ASCII names)")
+        return domains
+
+
+class CertificateUpdate(BaseModel):
     dns_provider_id: uuid.UUID
 
 
@@ -128,11 +178,15 @@ class CertificateOut(ORM):
     domains: list[str]
     key_type: str
     acme_account_id: uuid.UUID
-    dns_provider_id: uuid.UUID
+    #: None: the DNS provider was deleted, so the certificate cannot be renewed
+    dns_provider_id: uuid.UUID | None
     status: str
     not_after: datetime | None
     last_run_at: datetime | None
     last_error: str | None
+    dry_run_status: Literal["pending", "passed", "failed"] | None
+    dry_run_at: datetime | None
+    dry_run_error: str | None
 
 
 # --- Auth ----------------------------------------------------------------------

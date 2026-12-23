@@ -1,8 +1,10 @@
 """Celery tasks. Task args are IDs only — never secrets (they sit in Redis)."""
 
 import logging
+import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import or_, select
 
@@ -10,7 +12,13 @@ from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
 from certsilo.crypto import context_for, get_cipher
 from certsilo.db import SessionLocal
-from certsilo.lego.runner import LegoRunRequest, certificate_file, read_not_after, run_lego
+from certsilo.lego.runner import (
+    LegoRunRequest,
+    certificate_file,
+    read_not_after,
+    remove_certificate_files,
+    run_lego,
+)
 from certsilo.models import Certificate, CertificateStatus
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.resolver import resolve_dns_env
@@ -19,6 +27,8 @@ from certsilo.worker.celery_app import celery_app
 log = logging.getLogger(__name__)
 
 ISSUE_ACTION = "certificate.issue"
+DRY_RUN_SERVER = "letsencrypt-staging"
+PROVIDER_DELETED = "the DNS provider of this certificate was deleted"
 
 
 def _audit_issue(session, cert: Certificate, force: bool, error: str | None = None) -> None:
@@ -34,6 +44,10 @@ def _audit_issue(session, cert: Certificate, force: bool, error: str | None = No
     )
 
 
+def _exists(session, cert_id: uuid.UUID) -> bool:
+    return session.scalar(select(Certificate.id).where(Certificate.id == cert_id)) is not None
+
+
 @celery_app.task(name="certsilo.worker.tasks.obtain_certificate")
 def obtain_certificate(certificate_id: str, force: bool = False) -> str:
     """Issue or renew one certificate (lego v5 ``run`` handles both)."""
@@ -46,6 +60,15 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             return "missing"
         account = cert.acme_account
         cert.last_run_at = datetime.now(UTC)
+        # Commit now: otherwise the row stays locked while lego runs (minutes).
+        session.commit()
+
+        if cert.dns_provider is None:  # deleted while the task was queued
+            cert.status, cert.last_error = CertificateStatus.FAILED, PROVIDER_DELETED
+            _audit_issue(session, cert, force, cert.last_error)
+            session.commit()
+            return "failed"
+
         try:
             dns_env = resolve_dns_env(cipher, cert.dns_provider)
         except SecretBackendError as exc:
@@ -76,6 +99,10 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         result = run_lego(settings, req, dns_env, eab_hmac)
         del dns_env, eab_hmac
 
+        if not _exists(session, cert.id):  # deleted meanwhile: do not leave its key behind
+            remove_certificate_files(settings, req.account_id, req.cert_name)
+            return "missing"
+
         if not result.ok:
             cert.status = CertificateStatus.FAILED
             cert.last_error = result.error_summary()
@@ -91,6 +118,67 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         return "ok"
 
 
+@celery_app.task(name="certsilo.worker.tasks.dry_run_certificate")
+def dry_run_certificate(certificate_id: str) -> str:
+    """Run the full DNS-01 flow against the staging CA and discard the certificate.
+
+    Only the ``dry_run_*`` columns change. Always uses Let's Encrypt staging, whatever CA the
+    certificate uses: it tests the domains and DNS credentials, not the CA account.
+    """
+    settings = get_settings()
+    cipher = get_cipher()
+
+    with SessionLocal() as session:
+        cert = session.get(Certificate, uuid.UUID(certificate_id))
+        if cert is None:
+            return "missing"
+
+        error = None
+        if cert.dns_provider is None:
+            error = PROVIDER_DELETED
+        else:
+            try:
+                dns_env = resolve_dns_env(cipher, cert.dns_provider)
+            except SecretBackendError as exc:
+                error = f"secret: {exc}"
+            else:
+                req = LegoRunRequest(
+                    account_id="dry-run",
+                    email=cert.acme_account.email,
+                    server=DRY_RUN_SERVER,
+                    cert_name=cert.name,
+                    domains=cert.domains,
+                    dns_provider=cert.dns_provider.lego_provider,
+                    key_type=cert.key_type,
+                )
+                # Throwaway dir = new staging account each time, so the CA has no earlier
+                # authorization to reuse and really checks DNS. Real files are not touched.
+                with tempfile.TemporaryDirectory(prefix="certsilo-dry-run-") as tmp:
+                    result = run_lego(
+                        settings.model_copy(update={"lego_path": Path(tmp)}), req, dns_env
+                    )
+                del dns_env
+                if not result.ok:
+                    error = result.error_summary()
+
+        if not _exists(session, cert.id):  # deleted meanwhile
+            return "missing"
+        cert.dry_run_at = datetime.now(UTC)
+        cert.dry_run_status, cert.dry_run_error = ("failed" if error else "passed"), error
+        detail = {"name": cert.name, "domains": cert.domains}
+        if error:
+            detail["error"] = error[:500]
+        Auditor(session=session, actor_name=SYSTEM).record(
+            "certificate.dry_run",
+            target_type="certificate",
+            target_id=cert.id,
+            success=error is None,
+            detail=detail,
+        )
+        session.commit()
+        return "failed" if error else "ok"
+
+
 @celery_app.task(name="certsilo.worker.tasks.scan_renewals")
 def scan_renewals() -> int:
     settings = get_settings()
@@ -98,6 +186,8 @@ def scan_renewals() -> int:
     with SessionLocal() as session:
         ids = session.scalars(
             select(Certificate.id).where(
+                Certificate.status != CertificateStatus.DRAFT,
+                Certificate.dns_provider_id.is_not(None),
                 or_(
                     Certificate.not_after.is_(None),
                     Certificate.not_after <= due,

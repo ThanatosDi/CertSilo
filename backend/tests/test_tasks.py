@@ -1,0 +1,131 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from certsilo.config import Settings
+from certsilo.lego.runner import LegoResult
+from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
+from certsilo.worker import tasks
+
+SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
+
+
+@pytest.fixture
+def db(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(tasks, "SessionLocal", factory)
+    monkeypatch.setattr(tasks, "get_settings", lambda: SETTINGS)
+    monkeypatch.setattr(tasks, "get_cipher", lambda: None)
+    monkeypatch.setattr(tasks, "resolve_dns_env", lambda *_: {"CF_DNS_API_TOKEN": "tok"})
+    yield factory
+    engine.dispose()
+
+
+def _add(db, name="example.com", dns=True, **values) -> uuid.UUID:
+    with db() as s:
+        account = AcmeAccount(id=uuid.uuid4(), email="ops@example.com", server="zerossl")
+        provider = DnsProvider(id=uuid.uuid4(), name=name, lego_provider="cloudflare", fields={})
+        s.add_all([account, provider])
+        s.flush()
+        cert = Certificate(
+            id=uuid.uuid4(),
+            name=name,
+            domains=[name],
+            key_type="EC384",
+            acme_account_id=account.id,
+            dns_provider_id=provider.id if dns else None,
+            **values,
+        )
+        s.add(cert)
+        s.commit()
+        return cert.id
+
+
+@pytest.mark.parametrize(
+    ("result", "status", "error"),
+    [
+        (LegoResult(0, "", ""), "passed", None),
+        (LegoResult(1, "", "no such zone"), "failed", "no such zone"),
+    ],
+)
+def test_dry_run_uses_staging_and_leaves_certificate_alone(db, monkeypatch, result, status, error):
+    calls = []
+
+    def _run(settings, req, dns_env, eab_hmac=None):
+        assert settings.lego_path.is_dir()
+        calls.append((settings.lego_path, req, dns_env, eab_hmac))
+        return result
+
+    monkeypatch.setattr(tasks, "run_lego", _run)
+    cert_id = _add(db, status=CertificateStatus.VALID)
+    tasks.dry_run_certificate(str(cert_id))
+
+    [(path, req, dns_env, eab)] = calls
+    assert (req.server, req.eab_kid, eab) == ("letsencrypt-staging", None, None)
+    assert dns_env == {"CF_DNS_API_TOKEN": "tok"}
+    assert path != SETTINGS.lego_path and not path.exists()  # temporary, removed
+    with db() as s:
+        cert = s.get(Certificate, cert_id)
+        assert (cert.status, cert.last_run_at, cert.not_after) == ("valid", None, None)
+        assert (cert.dry_run_status, cert.dry_run_error) == (status, error)
+        log = s.query(AuditLog).one()
+        assert (log.action, log.success) == ("certificate.dry_run", error is None)
+
+
+def test_tasks_fail_cleanly_without_dns_provider(db):
+    cert_id = _add(db, dns=False, status=CertificateStatus.PENDING)
+    assert tasks.dry_run_certificate(str(cert_id)) == "failed"
+    assert tasks.obtain_certificate(str(cert_id)) == "failed"
+    with db() as s:
+        cert = s.get(Certificate, cert_id)
+        assert "deleted" in cert.last_error and "deleted" in cert.dry_run_error
+
+
+def test_scan_skips_drafts_and_certificates_without_provider(db, monkeypatch):
+    queued = []
+    monkeypatch.setattr(tasks.obtain_certificate, "delay", queued.append)
+    _add(db, "draft.example.com", status=CertificateStatus.DRAFT)
+    _add(db, "orphan.example.com", dns=False, status=CertificateStatus.FAILED)
+    _add(
+        db,
+        "fresh.example.com",
+        status=CertificateStatus.VALID,
+        not_after=datetime.now(UTC) + timedelta(days=80),
+    )
+    due = _add(
+        db,
+        "due.example.com",
+        status=CertificateStatus.VALID,
+        not_after=datetime.now(UTC) + timedelta(days=5),
+    )
+    tasks.scan_renewals()
+    assert queued == [str(due)]
+
+
+@pytest.mark.parametrize("task", ["obtain_certificate", "dry_run_certificate"])
+def test_certificate_deleted_while_lego_runs(db, monkeypatch, tmp_path, task):
+    settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    cert_id = _add(db, status=CertificateStatus.VALID)
+
+    def _run(run_settings, req, *_):
+        directory = run_settings.lego_path / req.account_id / "certificates"
+        directory.mkdir(parents=True)
+        (directory / f"{req.cert_name}.key").touch()
+        with db() as s:
+            s.delete(s.get(Certificate, cert_id))
+            s.commit()
+        return LegoResult(0, "", "")
+
+    monkeypatch.setattr(tasks, "run_lego", _run)
+    assert getattr(tasks, task)(str(cert_id)) == "missing"
+    assert list(tmp_path.rglob("*.key")) == []
