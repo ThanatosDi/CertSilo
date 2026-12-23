@@ -46,6 +46,8 @@ class ExternalSecretBackend(ABC):
     Credentials: ClassVar[type[BaseModel]]
     #: Python modules (``importlib`` names) or executables this backend needs.
     required_modules: ClassVar[tuple[str, ...]] = ()
+    # PyPI name of the SDK; its version is shown on the system overview. None: no SDK.
+    distribution: ClassVar[str | None] = None
 
     def __init__(self, credentials: BaseModel):
         self.credentials = credentials

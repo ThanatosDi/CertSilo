@@ -29,6 +29,7 @@ class OnePasswordCredentials(BaseModel):
 class OnePasswordBackend(ExternalSecretBackend):
     type = "onepassword"
     display_name = "1Password"
+    distribution = "onepassword-sdk"
     ref_example = "op://Infra/Cloudflare/credential"
     Credentials = OnePasswordCredentials
     required_modules = ("onepassword",)

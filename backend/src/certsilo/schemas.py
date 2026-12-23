@@ -46,6 +46,20 @@ class SecretManagerOut(ORM):
 # --- DNS providers -----------------------------------------------------------
 
 
+class LegoEnvVarOut(ORM):
+    name: str
+    description: str
+
+
+class LegoProviderOut(ORM):
+    code: str = Field(examples=["route53"])
+    name: str = Field(examples=["Amazon Route 53"])
+    #: env vars for authentication; which ones are needed depends on the provider
+    credentials: list[LegoEnvVarOut]
+    #: optional settings such as timeouts and TTL
+    options: list[LegoEnvVarOut]
+
+
 class DnsProviderCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     lego_provider: str = Field(min_length=1, max_length=50, examples=["cloudflare"])
@@ -159,3 +173,18 @@ class AuditLogOut(ORM):
 class AuditLogPage(BaseModel):
     items: list[AuditLogOut]
     total: int
+
+
+# --- System overview ---------------------------------------------------------------
+
+
+class SystemComponent(BaseModel):
+    id: str
+    name: str
+    # missing: no such binary. error: it exists but its version could not be read.
+    status: Literal["ok", "missing", "error"]
+    version: str | None
+
+
+class SystemOverview(BaseModel):
+    components: list[SystemComponent]

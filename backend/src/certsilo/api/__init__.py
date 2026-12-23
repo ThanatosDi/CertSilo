@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from certsilo.api import audit_logs, auth, certificates, dns_providers, secret_managers
+from certsilo.api import audit_logs, auth, certificates, dns_providers, secret_managers, system
 from certsilo.api.deps import require_user
 
 api_router = APIRouter(prefix="/api")
@@ -20,4 +20,5 @@ protected.include_router(secret_managers.router)
 protected.include_router(dns_providers.router)
 protected.include_router(certificates.router)
 protected.include_router(audit_logs.router)
+protected.include_router(system.router)
 api_router.include_router(protected)

@@ -25,6 +25,7 @@ class GcpCredentials(BaseModel):
 class GcpSecretManagerBackend(ExternalSecretBackend):
     type = "gcp_secret_manager"
     display_name = "Google Cloud Secret Manager"
+    distribution = "google-cloud-secret-manager"
     ref_example = "projects/my-project/secrets/cloudflare-token/versions/latest"
     Credentials = GcpCredentials
     required_modules = ("google.cloud.secretmanager",)

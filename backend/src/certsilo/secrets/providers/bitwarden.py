@@ -30,6 +30,7 @@ class BitwardenCredentials(BaseModel):
 class BitwardenSecretsManagerBackend(ExternalSecretBackend):
     type = "bitwarden"
     display_name = "Bitwarden Secrets Manager"
+    distribution = "bitwarden-sdk"
     ref_example = "3f2a7c1e-0b9d-4c8e-9a51-6d2e8f4b7a10"
     Credentials = BitwardenCredentials
     required_modules = ("bitwarden_sdk",)

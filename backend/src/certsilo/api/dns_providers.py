@@ -3,9 +3,10 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
-from certsilo.api.deps import AuditDep, CipherDep, SessionDep
+from certsilo.api.deps import AuditDep, CipherDep, SessionDep, SettingsDep
+from certsilo.lego import providers as lego_providers
 from certsilo.models import Certificate, DnsProvider, SecretManager
-from certsilo.schemas import DnsProviderCreate, DnsProviderOut
+from certsilo.schemas import DnsProviderCreate, DnsProviderOut, LegoProviderOut
 from certsilo.secrets import fernet
 from certsilo.secrets.base import InvalidSecretRef, SecretBackendError
 from certsilo.secrets.resolver import DNS_TABLE, backend_for
@@ -17,6 +18,15 @@ router = APIRouter(prefix="/dns-providers", tags=["dns-providers"])
 def list_providers(session: SessionDep):
     rows = session.scalars(select(DnsProvider).order_by(DnsProvider.name)).all()
     return [DnsProviderOut.from_model(r) for r in rows]
+
+
+@router.get("/types", response_model=list[LegoProviderOut])
+def list_lego_providers(settings: SettingsDep):
+    """DNS providers the installed lego supports, with their environment variables."""
+    try:
+        return lego_providers.list_providers(settings.lego_bin)
+    except lego_providers.ProviderListError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
 
 @router.post("", response_model=DnsProviderOut, status_code=status.HTTP_201_CREATED)
