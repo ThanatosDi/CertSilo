@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secret-managers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Credentials
+         * @description Try credentials from the create / edit form without storing them.
+         */
+        post: operations["test_credentials_api_secret_managers_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secret-managers/{manager_id}": {
         parameters: {
             query?: never;
@@ -643,6 +663,26 @@ export interface components {
             /** Last Status */
             last_status: string | null;
         };
+        /** SecretManagerTest */
+        SecretManagerTest: {
+            /** Type */
+            type: string;
+            /** Credentials */
+            credentials: {
+                [key: string]: unknown;
+            };
+            /** Manager Id */
+            manager_id?: string | null;
+        };
+        /** SecretManagerTestOut */
+        SecretManagerTestOut: {
+            /** Ok */
+            ok: boolean;
+            /** Error */
+            error?: string | null;
+            /** Connected */
+            connected: boolean;
+        };
         /** SecretManagerType */
         SecretManagerType: {
             /** Type */
@@ -942,6 +982,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecretManagerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_credentials_api_secret_managers_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretManagerTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretManagerTestOut"];
                 };
             };
             /** @description Validation Error */

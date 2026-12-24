@@ -29,6 +29,7 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
     ref_example = "projects/my-project/secrets/cloudflare-token/versions/latest"
     Credentials = GcpCredentials
     required_modules = ("google.cloud.secretmanager",)
+    health_check_connects = False
 
     def _client(self):
         from google.cloud import secretmanager
@@ -37,7 +38,12 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
             info = json.loads(self.credentials.service_account_json.get_secret_value())
         except json.JSONDecodeError as exc:
             raise SecretBackendError("service account JSON is not valid JSON") from exc
-        return secretmanager.SecretManagerServiceClient.from_service_account_info(info)
+        try:
+            return secretmanager.SecretManagerServiceClient.from_service_account_info(info)
+        except Exception as exc:
+            raise SecretBackendError(
+                f"not a valid service account key: {type(exc).__name__}"
+            ) from exc
 
     def validate_ref(self, ref: str) -> None:
         if not _REF.match(ref):

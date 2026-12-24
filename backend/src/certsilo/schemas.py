@@ -29,10 +29,26 @@ class SecretManagerCreate(BaseModel):
     credentials: dict[str, Any]
 
 
+class SecretManagerTest(BaseModel):
+    type: str
+    credentials: dict[str, Any]
+    manager_id: uuid.UUID | None = None
+    """Existing manager being edited: omitted settings, or everything if ``credentials`` is
+    empty, come from its stored credentials."""
+
+
+class SecretManagerTestOut(BaseModel):
+    ok: bool
+    error: str | None = None
+    connected: bool
+    """False: this type only checks the format, so ``ok`` does not prove access."""
+
+
 class SecretManagerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     enabled: bool | None = None
-    credentials: dict[str, Any] | None = None  # replace all credentials
+    credentials: dict[str, Any] | None = None
+    """Replaces the credentials. Secrets are required; omitted other settings are kept."""
 
 
 class SecretManagerOut(ORM):

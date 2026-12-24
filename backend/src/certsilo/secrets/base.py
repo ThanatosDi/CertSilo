@@ -48,6 +48,8 @@ class ExternalSecretBackend(ABC):
     required_modules: ClassVar[tuple[str, ...]] = ()
     # PyPI name of the SDK; its version is shown on the system overview. None: no SDK.
     distribution: ClassVar[str | None] = None
+    #: False: ``health_check`` only checks the format, nothing is contacted.
+    health_check_connects: ClassVar[bool] = True
 
     def __init__(self, credentials: BaseModel):
         self.credentials = credentials
