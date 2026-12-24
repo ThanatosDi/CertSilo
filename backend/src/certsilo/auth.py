@@ -3,7 +3,7 @@
 - Passwords: Argon2id via argon2-cffi ``PasswordHasher``.
 - Sessions: the cookie holds 32 random bytes (urlsafe); the DB stores only SHA-256 of it,
   so a DB leak does not leak usable sessions. Idle timeout, extended on use.
-- Login throttling counts recent failed ``auth.login`` audit rows per username and per IP.
+- Login throttling counts recent failed ``auth.login`` audit rows per username + IP, and per IP.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from certsilo.models import AuditLog, User, UserSession
 
 SESSION_COOKIE = "certsilo_session"
 LOGIN_ACTION = "auth.login"
+THROTTLED = "throttled"  # detail.reason of a refused attempt
 MIN_PASSWORD_LENGTH = 12
 # Re-write expires_at at most this often per session.
 _EXTEND_GRANULARITY = timedelta(minutes=5)
@@ -171,20 +172,24 @@ def revoke_user_sessions(session: Session, user: User, *, keep_token: str | None
 
 
 def login_throttled(session: Session, username: str, ip: str | None, settings: Settings) -> bool:
+    """Too many recent failures for this username from this IP, or from this IP in total.
+
+    Never per username alone: anyone could then lock an account out by failing on purpose.
+    Refused attempts do not count either, or retrying would extend the block forever.
+    """
     since = now() - timedelta(minutes=settings.login_failure_window_minutes)
-    base = (
+    failures = (
         select(func.count())
         .select_from(AuditLog)
         .where(
             AuditLog.action == LOGIN_ACTION,
             AuditLog.success.is_(False),
             AuditLog.created_at >= since,
+            AuditLog.ip == ip,  # None becomes IS NULL
+            AuditLog.detail["reason"].as_string().is_distinct_from(THROTTLED),
         )
     )
-    conditions = [AuditLog.actor == normalize_username(username)]
-    if ip:
-        conditions.append(AuditLog.ip == ip)
-    for condition in conditions:
-        if session.scalar(base.where(condition)) >= settings.login_max_failures:
-            return True
-    return False
+    if session.scalar(failures) >= settings.login_max_failures_per_ip:
+        return True
+    per_user = failures.where(AuditLog.actor == normalize_username(username))
+    return session.scalar(per_user) >= settings.login_max_failures

@@ -21,8 +21,9 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 12
     # Keep True in production (HTTPS). Set False only for plain-HTTP access other than localhost.
     cookie_secure: bool = True
-    # Login throttling: max failed logins per username and per IP within the window.
+    # Login throttling: max failed logins within the window, per username + IP and per IP.
     login_max_failures: int = 5
+    login_max_failures_per_ip: int = 20
     login_failure_window_minutes: int = 15
 
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains

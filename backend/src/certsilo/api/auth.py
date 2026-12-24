@@ -38,7 +38,10 @@ def login(
 
     if auth.login_throttled(session, attempted, ip, settings):
         auditor.record(
-            auth.LOGIN_ACTION, success=False, actor_name=attempted, detail={"reason": "throttled"}
+            auth.LOGIN_ACTION,
+            success=False,
+            actor_name=attempted,
+            detail={"reason": auth.THROTTLED},
         )
         session.commit()
         raise HTTPException(

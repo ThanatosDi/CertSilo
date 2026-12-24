@@ -12,6 +12,7 @@ from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
 from certsilo.crypto import context_for, get_cipher
 from certsilo.db import SessionLocal
+from certsilo.lego.providers import InvalidProviderConfig, ProviderListError, check_config
 from certsilo.lego.runner import (
     LegoRunRequest,
     certificate_file,
@@ -19,7 +20,7 @@ from certsilo.lego.runner import (
     remove_certificate_files,
     run_lego,
 )
-from certsilo.models import Certificate, CertificateStatus
+from certsilo.models import Certificate, CertificateStatus, DnsProvider
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
@@ -48,6 +49,12 @@ def _exists(session, cert_id: uuid.UUID) -> bool:
     return session.scalar(select(Certificate.id).where(Certificate.id == cert_id)) is not None
 
 
+def _dns_env(settings, cipher, provider: DnsProvider) -> dict[str, str]:
+    # Checked by the API too; repeated for rows stored before that check existed.
+    check_config(settings.lego_bin, provider.lego_provider, provider.fields)
+    return resolve_dns_env(cipher, provider)
+
+
 @celery_app.task(name="certsilo.worker.tasks.obtain_certificate")
 def obtain_certificate(certificate_id: str, force: bool = False) -> str:
     """Issue or renew one certificate (lego v5 ``run`` handles both)."""
@@ -70,9 +77,10 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             return "failed"
 
         try:
-            dns_env = resolve_dns_env(cipher, cert.dns_provider)
-        except SecretBackendError as exc:
-            cert.status, cert.last_error = CertificateStatus.FAILED, f"secret: {exc}"
+            dns_env = _dns_env(settings, cipher, cert.dns_provider)
+        except (InvalidProviderConfig, ProviderListError, SecretBackendError) as exc:
+            prefix = "secret" if isinstance(exc, SecretBackendError) else "DNS provider"
+            cert.status, cert.last_error = CertificateStatus.FAILED, f"{prefix}: {exc}"
             _audit_issue(session, cert, force, cert.last_error)
             session.commit()
             return "failed"
@@ -138,9 +146,10 @@ def dry_run_certificate(certificate_id: str) -> str:
             error = PROVIDER_DELETED
         else:
             try:
-                dns_env = resolve_dns_env(cipher, cert.dns_provider)
-            except SecretBackendError as exc:
-                error = f"secret: {exc}"
+                dns_env = _dns_env(settings, cipher, cert.dns_provider)
+            except (InvalidProviderConfig, ProviderListError, SecretBackendError) as exc:
+                prefix = "secret" if isinstance(exc, SecretBackendError) else "DNS provider"
+                error = f"{prefix}: {exc}"
             else:
                 req = LegoRunRequest(
                     account_id="dry-run",

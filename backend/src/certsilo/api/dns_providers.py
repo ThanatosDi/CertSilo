@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select, update
@@ -20,6 +21,15 @@ def _check_name(session: SessionDep, name: str, own_id: uuid.UUID | None = None)
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"a DNS provider named {name!r} already exists"
         )
+
+
+def _check_config(settings: SettingsDep, code: str, env_names: Collection[str]) -> None:
+    try:
+        lego_providers.check_config(settings.lego_bin, code, env_names)
+    except lego_providers.InvalidProviderConfig as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except lego_providers.ProviderListError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
 
 def _stored_fields(
@@ -67,9 +77,14 @@ def list_lego_providers(settings: SettingsDep):
 
 @router.post("", response_model=DnsProviderOut, status_code=status.HTTP_201_CREATED)
 def create_provider(
-    body: DnsProviderCreate, session: SessionDep, cipher: CipherDep, audit: AuditDep
+    body: DnsProviderCreate,
+    session: SessionDep,
+    cipher: CipherDep,
+    settings: SettingsDep,
+    audit: AuditDep,
 ):
     _check_name(session, body.name)
+    _check_config(settings, body.lego_provider, body.fields)
     provider_id = uuid.uuid4()
     manager = None
     if body.secret_manager_id is not None:
@@ -108,12 +123,14 @@ def update_provider(
     body: DnsProviderUpdate,
     session: SessionDep,
     cipher: CipherDep,
+    settings: SettingsDep,
     audit: AuditDep,
 ):
     provider = session.get(DnsProvider, provider_id)
     if provider is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "DNS provider not found")
     _check_name(session, body.name, provider_id)
+    _check_config(settings, provider.lego_provider, body.fields)
 
     old = provider.fields
     missing = sorted(env for env, v in body.fields.items() if v is None and env not in old)
@@ -122,6 +139,15 @@ def update_provider(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"value required: {', '.join(missing)}"
         )
     changed = {env: v for env, v in body.fields.items() if v is not None}
+    # Stored values are write-only. Without this, pointing e.g. CLOUDFLARE_BASE_URL at another
+    # host while keeping the token would reveal it. Refs are not secret, so not needed there.
+    if provider.secret_manager_id is None and (moved := lego_providers.redirecting(changed)):
+        kept = lego_providers.holds_credentials(set(body.fields) - set(changed))
+        if kept:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"changing {', '.join(moved)} requires entering these again: {', '.join(kept)}",
+            )
     stored = _stored_fields(cipher, provider_id, provider.secret_manager, changed)
     audit.record(
         "dns_provider.update",

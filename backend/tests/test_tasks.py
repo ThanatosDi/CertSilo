@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from certsilo.config import Settings
+from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.lego.runner import LegoResult
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
 from certsilo.worker import tasks
@@ -26,6 +27,8 @@ def db(monkeypatch):
     monkeypatch.setattr(tasks, "get_settings", lambda: SETTINGS)
     monkeypatch.setattr(tasks, "get_cipher", lambda: None)
     monkeypatch.setattr(tasks, "resolve_dns_env", lambda *_: {"CF_DNS_API_TOKEN": "tok"})
+    cloudflare = LegoProvider("cloudflare", "Cloudflare", (EnvVar("CF_DNS_API_TOKEN", ""),))
+    monkeypatch.setattr("certsilo.lego.providers.list_providers", lambda _bin: (cloudflare,))
     yield factory
     engine.dispose()
 
@@ -88,6 +91,30 @@ def test_tasks_fail_cleanly_without_dns_provider(db):
     with db() as s:
         cert = s.get(Certificate, cert_id)
         assert "deleted" in cert.last_error and "deleted" in cert.dry_run_error
+
+
+@pytest.mark.parametrize(
+    ("lego_provider", "env"), [("exec", "EXEC_PATH"), ("cloudflare", "LEGO_PRE_HOOK")]
+)
+def test_disallowed_stored_provider_never_reaches_lego(db, monkeypatch, lego_provider, env):
+    """Rows written before the API checked them (or directly in the DB)."""
+
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    monkeypatch.setattr(tasks, "resolve_dns_env", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    with db() as s:
+        provider = s.get(Certificate, cert_id).dns_provider
+        provider.lego_provider, provider.fields = lego_provider, {env: {"ciphertext": "x"}}
+        s.commit()
+    assert tasks.obtain_certificate(str(cert_id)) == "failed"
+    assert tasks.dry_run_certificate(str(cert_id)) == "failed"
+    with db() as s:
+        cert = s.get(Certificate, cert_id)
+        assert cert.last_error.startswith("DNS provider:")
+        assert cert.dry_run_error.startswith("DNS provider:")
 
 
 def test_scan_skips_drafts_and_certificates_without_provider(db, monkeypatch):

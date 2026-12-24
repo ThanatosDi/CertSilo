@@ -105,9 +105,10 @@ def build_command(settings: Settings, req: LegoRunRequest) -> list[str]:
 
 def build_env(dns_env: dict[str, str], eab_hmac: str | None = None) -> dict[str, str]:
     env = {
+        **dns_env,
+        # Last, so that a DNS provider field can never replace them.
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/tmp"),
-        **dns_env,
     }
     if eab_hmac:
         env["LEGO_EAB_HMAC"] = eab_hmac
