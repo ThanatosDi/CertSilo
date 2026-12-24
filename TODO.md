@@ -10,7 +10,6 @@
 
 - [ ] 角色權限：目前所有帳號權限相同（例如唯讀帳號、限制誰能看私鑰）
 - [ ] Web UI 使用者管理：目前只能用 `certsilo user` CLI
-- [ ] Audit log 保留期限 / 清理：目前永久保留
 
 - [ ] 通知（Email / Slack / Webhook）：簽發 / 續期失敗時觸發（`backend/src/certsilo/worker/tasks.py` 的 `TODO: notify`）
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新

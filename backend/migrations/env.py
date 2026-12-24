@@ -15,16 +15,12 @@ if config.config_file_name is not None:
 # add your model's MetaData object here
 # for 'autogenerate' support
 # from myapp import mymodel
-import os  # noqa: E402
-
-from certsilo.config import Settings  # noqa: E402
+from certsilo.config import DatabaseSettings  # noqa: E402
 from certsilo.models import Base  # noqa: E402
 
 # Migrations only need the DB URL, so CERTSILO_ENCRYPTION_KEY is not required here.
-config.set_main_option(
-    "sqlalchemy.url",
-    os.environ.get("CERTSILO_DATABASE_URL", Settings.model_fields["database_url"].default),
-)
+# "%" is special to configparser and appears in URL-encoded passwords ("p%40ss").
+config.set_main_option("sqlalchemy.url", DatabaseSettings().database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,

@@ -54,6 +54,7 @@ const actionLabels: Record<string, string> = {
   'secret_manager.update': '修改 Secret Manager',
   'secret_manager.test': '測試 Secret Manager',
   'secret_manager.delete': '刪除 Secret Manager',
+  'audit.purge': '清理過期 Audit log',
   'user.create': '建立使用者',
   'user.set_password': '重設密碼',
   'user.disable': '停用使用者',
