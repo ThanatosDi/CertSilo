@@ -24,6 +24,7 @@ from certsilo.models import AuditLog, Certificate, CertificateStatus, DnsProvide
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
+from certsilo.worker.lock import issuance_lock
 
 log = logging.getLogger(__name__)
 
@@ -57,12 +58,19 @@ def _dns_env(settings, cipher, provider: DnsProvider) -> dict[str, str]:
 
 @celery_app.task(name="certsilo.worker.tasks.obtain_certificate")
 def obtain_certificate(certificate_id: str, force: bool = False) -> str:
-    """Issue or renew one certificate (lego v5 ``run`` handles both)."""
+    """Issue or renew one certificate (lego v5 ``run`` handles both).
+
+    Skipped, without touching the certificate, while another task is issuing it.
+    """
     settings = get_settings()
     cipher = get_cipher()
+    cert_id = uuid.UUID(certificate_id)
 
-    with SessionLocal() as session:
-        cert = session.get(Certificate, uuid.UUID(certificate_id))
+    with SessionLocal() as session, issuance_lock(session.get_bind(), cert_id) as locked:
+        if not locked:
+            log.info("certificate %s is already being issued; skipped", cert_id)
+            return "skipped"
+        cert = session.get(Certificate, cert_id)
         if cert is None:
             return "missing"
         account = cert.acme_account

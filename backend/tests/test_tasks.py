@@ -1,4 +1,5 @@
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,11 +8,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from certsilo import migrate
 from certsilo.config import Settings
 from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.lego.runner import LegoResult
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
 from certsilo.worker import tasks
+from certsilo.worker.lock import _lock_key
 
 SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
 
@@ -176,3 +179,31 @@ def test_purge_audit_logs(db, monkeypatch, days, kept):
         assert [r.action for r in rows] == kept
         if days:
             assert rows[-1].detail == {"deleted": 1, "retention_days": 180}
+
+
+def test_skipped_while_already_being_issued(db, monkeypatch):
+    @contextmanager
+    def _taken(_engine, certificate_id):
+        assert certificate_id == cert_id
+        yield False
+
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "issuance_lock", _taken)
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    assert tasks.obtain_certificate(str(cert_id), force=True) == "skipped"
+    with db() as s:
+        cert = s.get(Certificate, cert_id)
+        assert (cert.status, cert.last_run_at, cert.last_error) == ("pending", None, None)
+        assert s.query(AuditLog).count() == 0
+
+
+def test_lock_key():
+    for _ in range(100):
+        key = _lock_key(uuid.uuid4())
+        assert -(2**63) <= key < 2**63
+        assert key != migrate._LOCK_KEY
+    # The version digit differs, so no UUIDv4 can ever collide with the migration lock.
+    assert migrate._LOCK_KEY.to_bytes(8)[6] >> 4 != 4

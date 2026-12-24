@@ -35,7 +35,7 @@ docker compose exec certsilo certsilo user create admin
 
 單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy，並在 `certsilo` service 加 `command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy ip>"]`（`certsilo.serve` 會把參數轉給 uvicorn）。`compose.yml` 的 8080 只綁定 `127.0.0.1`，供同一台主機上的 proxy 使用；proxy 若是 container，請加入同一個 network 並連到 `certsilo:8000`；若在其他主機，請改綁內網 IP。
 
-共三個 container：`db`、`redis`、`certsilo`。`certsilo` 由 `certsilo.serve` 同時執行 API、Celery worker 與 beat；任一個 process 結束，整個 container 就會結束並由 restart policy 重啟。同時簽發數量由 `CERTSILO_WORKER_CONCURRENCY` 控制（預設 2）。不要 scale `certsilo`，否則每個副本都會執行 beat、重複排入續期。
+共三個 container：`db`、`redis`、`certsilo`。`certsilo` 由 `certsilo.serve` 同時執行 API、Celery worker 與 beat；任一個 process 結束，整個 container 就會結束並由 restart policy 重啟。同時簽發數量由 `CERTSILO_WORKER_CONCURRENCY` 控制（預設 2）；同一張憑證同時只會有一個簽發工作，重複的會略過。不要 scale `certsilo`，否則每個副本都會執行 beat、重複排入續期。
 
 資料庫 migration 由 API 在 FastAPI 啟動時執行（`alembic upgrade head`，Postgres advisory lock 防止多個 worker 同時執行），完成後才開始服務；worker 與 beat 等 API 可回應後才啟動。
 
