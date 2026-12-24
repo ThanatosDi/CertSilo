@@ -4,7 +4,6 @@
 
 - [ ] 編輯憑證的網域 / 金鑰類型 / ACME account（目前只能換 DNS Provider，其餘需刪除重建）
 - [ ] 撤銷憑證（刪除憑證不會向 CA 撤銷）
-- [ ] 前端：Secret manager 編輯（更換認證，例如 Proton Pass PAT renew 後的新 token；API `PATCH` 已支援）
 
 ## 晚點實作
 
@@ -14,6 +13,14 @@
 - [ ] 通知（Email / Slack / Webhook）：簽發 / 續期失敗時觸發（`backend/src/certsilo/worker/tasks.py` 的 `TODO: notify`）
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
 - [ ] Deploy hooks：憑證更新成功後執行（reload 服務、推送到目標主機等）
+- [ ] Docker secrets（`compose.yml`）：`CERTSILO_ENCRYPTION_KEY`、DB 密碼、Redis 密碼改用 `/run/secrets` 的檔案，不出現在 `docker inspect`
+  - `config.py` 設定 `secrets_dir`（目錄存在才設）；檔名為 `CERTSILO_<欄位名>`。環境變數優先於 secret，空字串也算，所以 compose 要整行刪除，不能留 `${X:-}`
+  - 非 Swarm 時沿用 host 的檔案權限，`uid` / `gid` / `mode` 無效；`certsilo` 以 UID 10001 執行，必須讀得到
+  - `POSTGRES_PASSWORD_FILE` 只在第一次初始化時生效，且不能與 `POSTGRES_PASSWORD` 同時設定
+  - 搬移既有部署時，`CERTSILO_ENCRYPTION_KEY` 的值必須完全相同；`secrets/` 需加進 `.gitignore` 與 `.dockerignore`
+- [ ] Redis 密碼（`compose.yml`）：目前無驗證，但沒有對外開放 port
+  - 不要用 `sh -c "exec redis-server ..."`：會跳過官方 entrypoint 的降權，以 root 執行。先寫入含 `requirepass` 的設定檔，再 `exec docker-entrypoint.sh redis-server <設定檔>`
+  - healthcheck 不能只用 `redis-cli ping`：未驗證時 exit code 仍是 0
 
 ## 待驗證（需真實帳號）
 
