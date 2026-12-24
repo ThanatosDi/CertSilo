@@ -156,3 +156,23 @@ def test_certificate_deleted_while_lego_runs(db, monkeypatch, tmp_path, task):
     monkeypatch.setattr(tasks, "run_lego", _run)
     assert getattr(tasks, task)(str(cert_id)) == "missing"
     assert list(tmp_path.rglob("*.key")) == []
+
+
+@pytest.mark.parametrize(("days", "kept"), [(180, ["new", "audit.purge"]), (0, ["old", "new"])])
+def test_purge_audit_logs(db, monkeypatch, days, kept):
+    settings = SETTINGS.model_copy(update={"audit_retention_days": days})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    now = datetime.now(UTC)
+    with db() as s:
+        for action, age in (("old", 181), ("new", 179)):
+            created = now - timedelta(days=age)
+            s.add(AuditLog(actor="system", action=action, detail={}, created_at=created))
+        s.commit()
+
+    tasks.purge_audit_logs()
+    tasks.purge_audit_logs()  # nothing left to delete: no further audit row
+    with db() as s:
+        rows = s.query(AuditLog).order_by(AuditLog.created_at).all()
+        assert [r.action for r in rows] == kept
+        if days:
+            assert rows[-1].detail == {"deleted": 1, "retention_days": 180}

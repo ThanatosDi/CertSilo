@@ -33,7 +33,7 @@ docker compose exec certsilo certsilo user create admin
 # 其他指令：certsilo user set-password | disable | enable | list
 ```
 
-單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy，並在 `certsilo` service 加 `command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy ip>"]`（`certsilo.serve` 會把參數轉給 uvicorn）。
+單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy，並在 `certsilo` service 加 `command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy ip>"]`（`certsilo.serve` 會把參數轉給 uvicorn）。`compose.yml` 的 8080 只綁定 `127.0.0.1`，供同一台主機上的 proxy 使用；proxy 若是 container，請加入同一個 network 並連到 `certsilo:8000`；若在其他主機，請改綁內網 IP。
 
 共三個 container：`db`、`redis`、`certsilo`。`certsilo` 由 `certsilo.serve` 同時執行 API、Celery worker 與 beat；任一個 process 結束，整個 container 就會結束並由 restart policy 重啟。同時簽發數量由 `CERTSILO_WORKER_CONCURRENCY` 控制（預設 2）。不要 scale `certsilo`，否則每個副本都會執行 beat、重複排入續期。
 
@@ -72,9 +72,9 @@ cd frontend && pnpm build
 
 - **登入**：Session cookie（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`）。Cookie 只放隨機 token，DB 只存其 SHA-256；登出即刪除伺服器端 session。閒置 `CERTSILO_SESSION_TTL_HOURS`（預設 12）小時後失效，每次請求自動延長。
 - **帳號**：只能用 CLI 建立（`certsilo user ...`），目前所有帳號權限相同。密碼以 Argon2id 雜湊。變更密碼會登出該帳號的其他 session；CLI 重設密碼或停用帳號會登出全部 session。
-- **登入節流**：15 分鐘內，同一 IP 對同一帳號失敗 5 次，或同一 IP 累計失敗 20 次，即暫時拒絕（HTTP 429）。被拒絕的嘗試不計入次數。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
+- **登入節流**：15 分鐘內，同一 IP 對同一帳號失敗 5 次，或同一 IP 累計失敗 20 次，即暫時拒絕（HTTP 429）。被拒絕的嘗試不計入次數，每個時段只記錄第一筆。變更密碼時輸錯目前密碼，同一 IP 對同一帳號也限制 5 次。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
 - **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
-- **Audit log**：登入 / 登出 / 變更密碼、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。
+- **Audit log**：登入 / 登出 / 變更密碼、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。
 
 ## 測試簽發與刪除 DNS Provider
 

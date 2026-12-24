@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 
 from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
@@ -20,7 +20,7 @@ from certsilo.lego.runner import (
     remove_certificate_files,
     run_lego,
 )
-from certsilo.models import Certificate, CertificateStatus, DnsProvider
+from certsilo.models import AuditLog, Certificate, CertificateStatus, DnsProvider
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
@@ -208,3 +208,21 @@ def scan_renewals() -> int:
         obtain_certificate.delay(str(cert_id))
     log.info("scan_renewals queued %d certificates", len(ids))
     return len(ids)
+
+
+@celery_app.task(name="certsilo.worker.tasks.purge_audit_logs")
+def purge_audit_logs() -> int:
+    days = get_settings().audit_retention_days
+    if not days:
+        return 0
+    with SessionLocal() as session:
+        deleted = session.execute(
+            delete(AuditLog).where(AuditLog.created_at < datetime.now(UTC) - timedelta(days=days))
+        ).rowcount
+        if deleted:
+            Auditor(session=session, actor_name=SYSTEM).record(
+                "audit.purge", detail={"deleted": deleted, "retention_days": days}
+            )
+        session.commit()
+    log.info("purge_audit_logs deleted %d rows", deleted)
+    return deleted

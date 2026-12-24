@@ -36,14 +36,7 @@ def login(
     attempted = auth.normalize_username(body.username)[:100]
     auditor = Auditor(session=session, ip=ip)
 
-    if auth.login_throttled(session, attempted, ip, settings):
-        auditor.record(
-            auth.LOGIN_ACTION,
-            success=False,
-            actor_name=attempted,
-            detail={"reason": auth.THROTTLED},
-        )
-        session.commit()
+    if auth.login_throttled(session, attempted, auditor, settings):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "too many failed logins, try again later"
         )
@@ -100,11 +93,16 @@ def change_password(
     session: SessionDep,
     user: CurrentUser,
     audit: AuditDep,
+    settings: SettingsDep,
     token: SessionToken = None,
 ):
+    if auth.password_change_throttled(session, user, audit, settings):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many wrong passwords, try again later"
+        )
     if not auth.verify_password(user, body.current_password):
         audit.record(
-            "auth.password_change",
+            auth.PASSWORD_ACTION,
             target_type="user",
             target_id=user.id,
             success=False,
@@ -118,5 +116,5 @@ def change_password(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     # Sign out every other session; keep this one.
     auth.revoke_user_sessions(session, user, keep_token=token)
-    audit.record("auth.password_change", target_type="user", target_id=user.id)
+    audit.record(auth.PASSWORD_ACTION, target_type="user", target_id=user.id)
     session.commit()

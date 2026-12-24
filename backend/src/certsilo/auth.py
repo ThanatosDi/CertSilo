@@ -4,6 +4,7 @@
 - Sessions: the cookie holds 32 random bytes (urlsafe); the DB stores only SHA-256 of it,
   so a DB leak does not leak usable sessions. Idle timeout, extended on use.
 - Login throttling counts recent failed ``auth.login`` audit rows per username + IP, and per IP.
+  Wrong current passwords when changing a password are limited the same way.
 """
 
 from __future__ import annotations
@@ -15,14 +16,16 @@ from functools import lru_cache
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.orm import Session
 
+from certsilo.audit import Auditor
 from certsilo.config import Settings
 from certsilo.models import AuditLog, User, UserSession
 
 SESSION_COOKIE = "certsilo_session"
 LOGIN_ACTION = "auth.login"
+PASSWORD_ACTION = "auth.password_change"
 THROTTLED = "throttled"  # detail.reason of a refused attempt
 MIN_PASSWORD_LENGTH = 12
 # Re-write expires_at at most this often per session.
@@ -171,25 +174,65 @@ def revoke_user_sessions(session: Session, user: User, *, keep_token: str | None
 # --- throttling ------------------------------------------------------------------
 
 
-def login_throttled(session: Session, username: str, ip: str | None, settings: Settings) -> bool:
+def _count_recent(
+    session: Session, settings: Settings, *where: ColumnElement[bool], refused: bool = False
+) -> int:
+    """Failed attempts within the window: really checked ones, or the ``refused`` ones."""
+    since = now() - timedelta(minutes=settings.login_failure_window_minutes)
+    reason = AuditLog.detail["reason"].as_string()
+    return session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.success.is_(False),
+            AuditLog.created_at >= since,
+            reason == THROTTLED if refused else reason.is_distinct_from(THROTTLED),
+            *where,
+        )
+    )
+
+
+def _refuse(
+    session: Session, auditor: Auditor, settings: Settings, action: str, actor: str, *where
+) -> None:
+    """Record a refusal, but only the first one per window: anyone can cause refusals, and
+    a row for each would let them fill the database."""
+    if not _count_recent(session, settings, *where, refused=True):
+        auditor.record(action, success=False, actor_name=actor, detail={"reason": THROTTLED})
+        session.commit()
+
+
+def login_throttled(session: Session, username: str, auditor: Auditor, settings: Settings) -> bool:
     """Too many recent failures for this username from this IP, or from this IP in total.
 
     Never per username alone: anyone could then lock an account out by failing on purpose.
     Refused attempts do not count either, or retrying would extend the block forever.
     """
-    since = now() - timedelta(minutes=settings.login_failure_window_minutes)
-    failures = (
-        select(func.count())
-        .select_from(AuditLog)
-        .where(
-            AuditLog.action == LOGIN_ACTION,
-            AuditLog.success.is_(False),
-            AuditLog.created_at >= since,
-            AuditLog.ip == ip,  # None becomes IS NULL
-            AuditLog.detail["reason"].as_string().is_distinct_from(THROTTLED),
-        )
+    actor = normalize_username(username)
+    by_ip = (AuditLog.action == LOGIN_ACTION, AuditLog.ip == auditor.ip)  # None becomes IS NULL
+    by_user = (*by_ip, AuditLog.actor == actor)
+    # Per IP first: its refusals are recorded once whatever the username, so that inventing
+    # usernames does not add rows.
+    for where, limit in (
+        (by_ip, settings.login_max_failures_per_ip),
+        (by_user, settings.login_max_failures),
+    ):
+        if _count_recent(session, settings, *where) >= limit:
+            _refuse(session, auditor, settings, LOGIN_ACTION, actor, *where)
+            return True
+    return False
+
+
+def password_change_throttled(
+    session: Session, user: User, auditor: Auditor, settings: Settings
+) -> bool:
+    """Too many wrong current passwords for this user from this IP."""
+    where = (
+        AuditLog.action == PASSWORD_ACTION,
+        AuditLog.ip == auditor.ip,
+        AuditLog.actor_id == user.id,
     )
-    if session.scalar(failures) >= settings.login_max_failures_per_ip:
-        return True
-    per_user = failures.where(AuditLog.actor == normalize_username(username))
-    return session.scalar(per_user) >= settings.login_max_failures
+    if _count_recent(session, settings, *where) < settings.login_max_failures:
+        return False
+    _refuse(session, auditor, settings, PASSWORD_ACTION, user.username, *where)
+    return True

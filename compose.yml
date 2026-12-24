@@ -37,6 +37,11 @@ services:
       CERTSILO_ENCRYPTION_KEY: ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
       CERTSILO_RENEW_SCAN_HOUR: ${CERTSILO_RENEW_SCAN_HOUR:-3}
       CERTSILO_RENEW_BEFORE_DAYS: ${CERTSILO_RENEW_BEFORE_DAYS:-30}
+      CERTSILO_SESSION_TTL_HOURS: ${CERTSILO_SESSION_TTL_HOURS:-12}
+      CERTSILO_LOGIN_MAX_FAILURES: ${CERTSILO_LOGIN_MAX_FAILURES:-5}
+      CERTSILO_LOGIN_MAX_FAILURES_PER_IP: ${CERTSILO_LOGIN_MAX_FAILURES_PER_IP:-20}
+      CERTSILO_LOGIN_FAILURE_WINDOW_MINUTES: ${CERTSILO_LOGIN_FAILURE_WINDOW_MINUTES:-15}
+      CERTSILO_AUDIT_RETENTION_DAYS: ${CERTSILO_AUDIT_RETENTION_DAYS:-180}
       CERTSILO_WORKER_CONCURRENCY: ${CERTSILO_WORKER_CONCURRENCY:-2}
       # Absolute path of pass-cli inside the container (Proton Pass backend, optional)
       CERTSILO_PROTON_PASS_BIN: ${CERTSILO_PROTON_PASS_BIN:-/usr/local/bin/pass-cli}
@@ -49,8 +54,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+    # Local only: Docker-published ports bypass most host firewalls, and plain HTTP must not be
+    # reachable next to the TLS proxy. A proxy in a container joins this network instead and
+    # uses certsilo:8000; for one on another machine, bind a private address.
     ports:
-      - "8080:8000"
+      - "127.0.0.1:8080:8000"
     volumes:
       - lego-data:/data/lego
       # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN

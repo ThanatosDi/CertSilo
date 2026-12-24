@@ -7,14 +7,19 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
+class DatabaseSettings(BaseSettings):
+    """Only what the ``alembic`` CLI needs, so it runs without CERTSILO_ENCRYPTION_KEY."""
+
     model_config = SettingsConfigDict(env_prefix="CERTSILO_", env_file=".env", extra="ignore")
 
+    database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
+
+
+class Settings(DatabaseSettings):
     # Required. Any string; it is stretched with Argon2id at startup.
     # No default on purpose: the app must refuse to start without it.
     encryption_key: SecretStr = Field(min_length=16)
 
-    database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
     redis_url: str = "redis://localhost:6379/0"
 
     # Login sessions (HttpOnly cookie). Idle timeout: each request extends the session.
@@ -22,9 +27,12 @@ class Settings(BaseSettings):
     # Keep True in production (HTTPS). Set False only for plain-HTTP access other than localhost.
     cookie_secure: bool = True
     # Login throttling: max failed logins within the window, per username + IP and per IP.
+    # The first and the last value also limit wrong current passwords in "change password".
     login_max_failures: int = 5
     login_max_failures_per_ip: int = 20
     login_failure_window_minutes: int = 15
+    # Older audit rows are deleted daily. 0 keeps them forever.
+    audit_retention_days: int = Field(default=180, ge=0)
 
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
     # index.html. Leave unset in local dev, where Vite serves the frontend.

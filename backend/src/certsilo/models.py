@@ -152,7 +152,10 @@ class UserSession(Base):
 
 
 class AuditLog(Base):
-    """Append-only record of who did what. ``detail`` must never contain secret values."""
+    """Record of who did what, deleted after ``audit_retention_days``.
+
+    ``detail`` must never contain secret values.
+    """
 
     __tablename__ = "audit_logs"
     __table_args__ = (

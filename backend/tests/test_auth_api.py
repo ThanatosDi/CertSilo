@@ -193,6 +193,31 @@ def test_ip_throttled_across_usernames(client, user, db):
     assert login(client).status_code == 429
 
 
+def _refusals(db, action=auth.LOGIN_ACTION):
+    return [r for r in audit_rows(db, action) if r.detail.get("reason") == auth.THROTTLED]
+
+
+def test_refusals_are_recorded_once_per_window(client, user, db):
+    _fail(db, ip="testclient", count=SETTINGS.login_max_failures)
+    for _ in range(4):
+        assert login(client).status_code == 429
+    assert len(_refusals(db)) == 1
+
+    with db() as s:  # the recorded refusal is now older than the window
+        old = auth.now() - timedelta(minutes=SETTINGS.login_failure_window_minutes + 1)
+        s.execute(update(AuditLog).where(AuditLog.id == _refusals(db)[0].id).values(created_at=old))
+        s.commit()
+    assert login(client).status_code == 429
+    assert len(_refusals(db)) == 2
+
+
+def test_blocked_ip_cannot_add_rows_with_new_usernames(client, user, db):
+    _fail(db, actor="x", ip="testclient", count=SETTINGS.login_max_failures_per_ip)
+    for i in range(5):
+        assert login(client, username=f"invented{i}").status_code == 429
+    assert len(_refusals(db)) == 1
+
+
 def test_logout_revokes_session(client, user, db):
     login(client)
     token = client.cookies[auth.SESSION_COOKIE]
@@ -256,6 +281,23 @@ def test_change_password(client, user, db):
     assert other.get("/api/auth/me").status_code == 401  # others are signed out
     assert login(TestClient(app), password="a brand new password").status_code == 200
     assert [r.success for r in audit_rows(db, "auth.password_change")] == [False, True]
+
+
+def test_change_password_throttled_after_wrong_passwords(client, user, db):
+    login(client)
+
+    def change(current):
+        body = {"current_password": current, "new_password": "a brand new password"}
+        return client.post("/api/auth/password", json=body).status_code
+
+    for _ in range(SETTINGS.login_max_failures):
+        assert change("wrong password!!") == 400
+    # The correct password is refused too, and only the first refusal is recorded.
+    assert [change(PASSWORD) for _ in range(3)] == [429] * 3
+    assert len(_refusals(db, auth.PASSWORD_ACTION)) == 1
+    # Neither the session nor login is affected.
+    assert client.get("/api/auth/me").status_code == 200
+    assert login(TestClient(app)).status_code == 200
 
 
 def test_change_password_enforces_min_length(client, user):
