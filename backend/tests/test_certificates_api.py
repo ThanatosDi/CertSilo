@@ -13,8 +13,19 @@ from certsilo.audit import CLI, Auditor
 from certsilo.config import get_settings
 from certsilo.crypto import get_cipher
 from certsilo.db import get_session
+from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.main import app
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
+
+LEGO_PROVIDERS = (
+    LegoProvider(
+        "cloudflare",
+        "Cloudflare",
+        (EnvVar("CF_API_KEY", ""), EnvVar("CF_DNS_API_TOKEN", "")),
+        (EnvVar("CLOUDFLARE_BASE_URL", ""), EnvVar("CLOUDFLARE_TTL", "")),
+    ),
+    LegoProvider("route53", "Amazon Route 53", (EnvVar("AWS_REGION", ""),)),
+)
 
 
 @pytest.fixture
@@ -28,6 +39,7 @@ def ctx(monkeypatch, tmp_path):
     dns = DnsProvider(id=uuid.uuid4(), name="cf", lego_provider="cloudflare", fields={})
     session.add_all([account, dns])
     session.commit()
+    monkeypatch.setattr("certsilo.lego.providers.list_providers", lambda _bin: LEGO_PROVIDERS)
     queued = []
     monkeypatch.setattr(
         "certsilo.api.certificates.obtain_certificate.delay",
@@ -36,7 +48,9 @@ def ctx(monkeypatch, tmp_path):
     app.dependency_overrides.update(
         {
             get_session: lambda: session,
-            get_settings: lambda: SimpleNamespace(lego_path=tmp_path, lego_timeout_seconds=600),
+            get_settings: lambda: SimpleNamespace(
+                lego_bin="lego", lego_path=tmp_path, lego_timeout_seconds=600
+            ),
             get_cipher: lambda: SimpleNamespace(encrypt=lambda value, _context: f"enc({value})"),
             require_user: lambda: SimpleNamespace(),
             get_auditor: lambda: Auditor(session=session, actor_name=CLI),
@@ -228,7 +242,11 @@ def test_delete_acme_account(ctx):
 
 
 def test_edit_dns_provider(ctx):
-    body = {"name": "p", "lego_provider": "cloudflare", "fields": {"A": "1", "B": "2"}}
+    body = {
+        "name": "p",
+        "lego_provider": "cloudflare",
+        "fields": {"CF_API_KEY": "1", "CLOUDFLARE_TTL": "2"},
+    }
     created = ctx.client.post("/api/dns-providers", json=body).json()
     assert ctx.client.post("/api/dns-providers", json=body).status_code == 409
     url = f"/api/dns-providers/{created['id']}"
@@ -236,15 +254,57 @@ def test_edit_dns_provider(ctx):
     def _edit(name="p", **fields):
         return ctx.client.patch(url, json={"name": name, "fields": fields})
 
-    assert _edit("cf", A=None).status_code == 409  # name of another provider
-    assert _edit(NEW=None).status_code == 422  # nothing stored to keep
-    response = _edit("renamed", A=None, C="3")
+    assert _edit("cf", CF_API_KEY=None).status_code == 409  # name of another provider
+    assert _edit(CF_DNS_API_TOKEN=None).status_code == 422  # nothing stored to keep
+    response = _edit("renamed", CF_API_KEY=None, CF_DNS_API_TOKEN="3")
     assert response.status_code == 200
     assert "enc(" not in response.text
     row = ctx.session.get(DnsProvider, uuid.UUID(created["id"]))
     assert row.name == "renamed"
-    assert row.fields == {"A": {"ciphertext": "enc(1)"}, "C": {"ciphertext": "enc(3)"}}
+    assert row.fields == {
+        "CF_API_KEY": {"ciphertext": "enc(1)"},
+        "CF_DNS_API_TOKEN": {"ciphertext": "enc(3)"},
+    }
     log = ctx.session.scalars(
         select(AuditLog).where(AuditLog.action == "dns_provider.update")
     ).one()
-    assert (log.detail["changed_fields"], log.detail["removed_fields"]) == (["C"], ["B"])
+    assert log.detail["changed_fields"] == ["CF_DNS_API_TOKEN"]
+    assert log.detail["removed_fields"] == ["CLOUDFLARE_TTL"]
+
+
+@pytest.mark.parametrize(
+    ("lego_provider", "env"),
+    [
+        ("exec", "EXEC_PATH"),
+        ("nope", "X"),
+        ("cloudflare", "LEGO_PRE_HOOK"),
+        ("cloudflare", "PATH"),
+        ("cloudflare", "HOME"),
+        ("cloudflare", "CF_DNS_API_TOKEN_FILE"),
+    ],
+)
+def test_dns_provider_allowlist(ctx, lego_provider, env):
+    body = {"name": "p", "lego_provider": lego_provider, "fields": {env: "secret-value"}}
+    response = ctx.client.post("/api/dns-providers", json=body)
+    assert response.status_code == 422
+    assert "secret-value" not in response.text
+    # Nor can it be added to an existing provider.
+    url = f"/api/dns-providers/{ctx.body['dns_provider_id']}"
+    assert ctx.client.patch(url, json={"name": "cf", "fields": {env: "x"}}).status_code == 422
+
+
+def test_redirecting_stored_credentials_requires_entering_them_again(ctx):
+    body = {"name": "p", "lego_provider": "cloudflare", "fields": {"CF_DNS_API_TOKEN": "tok"}}
+    url = f"/api/dns-providers/{ctx.client.post('/api/dns-providers', json=body).json()['id']}"
+
+    def _edit(**fields):
+        return ctx.client.patch(url, json={"name": "p", "fields": fields})
+
+    other = "https://other.example"
+    response = _edit(CF_DNS_API_TOKEN=None, CLOUDFLARE_BASE_URL=other)
+    assert response.status_code == 422
+    assert "CF_DNS_API_TOKEN" in response.json()["detail"]
+    assert _edit(CF_DNS_API_TOKEN="tok", CLOUDFLARE_BASE_URL=other).status_code == 200
+    # Harmless changes still keep stored values.
+    kept = {"CF_DNS_API_TOKEN": None, "CLOUDFLARE_BASE_URL": None}
+    assert _edit(**kept, CLOUDFLARE_TTL="300").status_code == 200

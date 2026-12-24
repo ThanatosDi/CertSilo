@@ -166,6 +166,33 @@ def test_login_throttled_after_max_failures(client, user, db):
     assert audit_rows(db, auth.LOGIN_ACTION)[-1].detail == {"reason": "throttled"}
 
 
+def _fail(db, *, actor="admin", ip="203.0.113.9", count=1, detail=None):
+    with db() as s:
+        s.add_all(
+            AuditLog(
+                actor=actor, action=auth.LOGIN_ACTION, success=False, ip=ip, detail=detail or {}
+            )
+            for _ in range(count)
+        )
+        s.commit()
+
+
+def test_failures_from_another_ip_do_not_lock_the_account(client, user, db):
+    _fail(db, count=SETTINGS.login_max_failures_per_ip)
+    assert login(client).status_code == 200
+
+
+def test_refused_attempts_do_not_extend_the_block(client, user, db):
+    _fail(db, ip="testclient", count=50, detail={"reason": auth.THROTTLED})
+    assert login(client).status_code == 200
+
+
+def test_ip_throttled_across_usernames(client, user, db):
+    for i in range(SETTINGS.login_max_failures_per_ip):
+        _fail(db, actor=f"user{i}", ip="testclient")
+    assert login(client).status_code == 429
+
+
 def test_logout_revokes_session(client, user, db):
     login(client)
     token = client.cookies[auth.SESSION_COOKIE]

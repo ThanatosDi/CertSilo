@@ -11,7 +11,7 @@ from certsilo.main import app
 FAKE_LEGO = """#!/bin/sh
 echo x >> "{log}"
 case "$3" in
-  "") printf 'Supported DNS providers:\\n  route53, cloudflare, manual, odd\\n' ;;
+  "") printf 'Supported DNS providers:\\n  route53, cloudflare, exec, manual, odd\\n' ;;
   route53) printf "Configuration for Amazon Route 53.\\nCode:   'route53'\\n" ;;
   cloudflare) printf "Configuration for Cloudflare.\\nCode:   'cloudflare'\\n" ;;
   *) echo "something else" ;;
@@ -41,7 +41,7 @@ def test_requires_login():
     assert TestClient(app).get("/api/dns-providers/types").status_code == 401
 
 
-def test_names_sorted_without_manual_and_cached(get_types, tmp_path):
+def test_names_sorted_without_excluded_and_cached(get_types, tmp_path):
     log = _install(tmp_path)
     expected = [
         {"code": "route53", "name": "Amazon Route 53", "credentials": [], "options": []},
@@ -65,6 +65,7 @@ Credentials:
   - "Application Default Credentials":  [Documentation](https://example.com)
   - "GCE_PROJECT":                      Project name (by default: "auto")
   - "TF_VAR_region":
+  - "GCE_SERVICE_ACCOUNT_FILE":         Account file path
 
 Additional Configuration:
   - "GCE_TTL":  The TTL (Default: 120)

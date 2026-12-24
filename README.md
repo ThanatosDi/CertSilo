@@ -72,7 +72,7 @@ cd frontend && pnpm build
 
 - **登入**：Session cookie（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`）。Cookie 只放隨機 token，DB 只存其 SHA-256；登出即刪除伺服器端 session。閒置 `CERTSILO_SESSION_TTL_HOURS`（預設 12）小時後失效，每次請求自動延長。
 - **帳號**：只能用 CLI 建立（`certsilo user ...`），目前所有帳號權限相同。密碼以 Argon2id 雜湊。變更密碼會登出該帳號的其他 session；CLI 重設密碼或停用帳號會登出全部 session。
-- **登入節流**：同一帳號或同一 IP 在 15 分鐘內失敗 5 次即暫時拒絕（HTTP 429）。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
+- **登入節流**：15 分鐘內，同一 IP 對同一帳號失敗 5 次，或同一 IP 累計失敗 20 次，即暫時拒絕（HTTP 429）。被拒絕的嘗試不計入次數。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
 - **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
 - **Audit log**：登入 / 登出 / 變更密碼、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。
 
@@ -105,6 +105,8 @@ CERTSILO_ENCRYPTION_KEY（任意字串，≥16 字元，未設定則拒絕啟動
 | Google Cloud Secret Manager | `projects/p/secrets/s/versions/v` | Service account JSON |
 | 1Password | `op://vault/item/field` | Service account token |
 | Bitwarden Secrets Manager | secret UUID | Machine account access token |
+
+DNS Provider 只接受 `lego dnshelp` 列出的 provider 與環境變數；不支援 `exec`、`manual` 與 `*_FILE` 變數（API 與 worker 都會檢查）。使用 Fernet 時，變更 endpoint、region 等可能改變連線目標的欄位，需重新輸入其他已儲存的認證。
 
 外部 backend 一律 read-only：key 由使用者自行存入 vault，CertSilo 只存 ref。
 

@@ -32,6 +32,13 @@ def test_secrets_only_in_env_and_env_is_clean(monkeypatch):
     assert not any(k.startswith("CERTSILO_") for k in env)
 
 
+def test_dns_env_cannot_replace_path_or_home(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("HOME", "/home/certsilo")
+    env = build_env({"PATH": "/evil", "HOME": "/evil"})
+    assert (env["PATH"], env["HOME"]) == ("/usr/bin", "/home/certsilo")
+
+
 def test_error_summary_reads_v5_json_logs_from_stdout():
     from certsilo.lego.runner import LegoResult
 
