@@ -31,11 +31,7 @@ export const router = createRouter({
       name: 'acme-accounts',
       component: () => import('@/views/AcmeAccountsView.vue'),
     },
-    {
-      path: '/account/two-factor',
-      name: 'two-factor',
-      component: () => import('@/views/TwoFactorView.vue'),
-    },
+    { path: '/account', name: 'account', component: () => import('@/views/AccountView.vue') },
     {
       path: '/settings',
       component: () => import('@/views/SettingsView.vue'),

@@ -2,6 +2,7 @@
 import { nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -23,6 +24,7 @@ const error = ref('')
 const busy = ref(false)
 
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -62,11 +64,14 @@ function back() {
       </CardHeader>
       <CardContent>
         <form class="space-y-4" @submit.prevent="submit">
-          <div v-if="codeRequired" class="space-y-2">
-            <Label for="code">{{ t('login.code') }}</Label>
-            <Input id="code" v-model="code" autocomplete="one-time-code" maxlength="64" required />
-            <p class="text-xs text-muted-foreground">{{ t('login.codeHint') }}</p>
-          </div>
+          <TwoFactorCodeInput
+            v-if="codeRequired"
+            id="code"
+            v-model="code"
+            :label="t('twoFactor.enterCode')"
+            allow-recovery
+            @complete="submit"
+          />
           <div v-if="!codeRequired" class="space-y-2">
             <Label for="username">{{ t('login.username') }}</Label>
             <Input id="username" v-model="username" autocomplete="username" required autofocus />
@@ -82,7 +87,11 @@ function back() {
             />
           </div>
           <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
-          <Button type="submit" class="w-full" :disabled="busy">
+          <Button
+            type="submit"
+            class="w-full"
+            :disabled="busy || (codeRequired && code.length < 6)"
+          >
             {{ busy ? t('login.submitting') : t('login.submit') }}
           </Button>
           <Button

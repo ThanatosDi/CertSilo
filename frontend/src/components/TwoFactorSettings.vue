@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import QrCode from '@/components/QrCode.vue'
 import RecoveryCodes from '@/components/RecoveryCodes.vue'
 import TwoFactorConfirmDialog from '@/components/TwoFactorConfirmDialog.vue'
+import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -87,14 +88,14 @@ onMounted(() => run(load))
 </script>
 
 <template>
-  <div class="max-w-2xl space-y-6">
+  <section class="space-y-4">
     <div>
-      <h1 class="flex items-center gap-3 text-2xl font-semibold">
+      <h2 class="flex items-center gap-3 text-lg font-semibold">
         {{ t('twoFactor.title') }}
         <Badge v-if="status" :variant="status.enabled ? 'default' : 'outline'">
           {{ status.enabled ? t('twoFactor.on') : t('twoFactor.off') }}
         </Badge>
-      </h1>
+      </h2>
       <p class="text-sm text-muted-foreground">{{ t('twoFactor.description') }}</p>
     </div>
 
@@ -122,7 +123,7 @@ onMounted(() => run(load))
 
     <template v-else-if="setup">
       <section class="space-y-3">
-        <h2 class="font-semibold">{{ t('twoFactor.scanTitle') }}</h2>
+        <h3 class="font-semibold">{{ t('twoFactor.scanTitle') }}</h3>
         <p class="text-sm text-muted-foreground">{{ t('twoFactor.scanHint') }}</p>
         <QrCode :text="setup.uri" :label="t('twoFactor.qrCode')" class="size-56 border" />
         <p class="text-sm text-muted-foreground">{{ t('twoFactor.manual') }}</p>
@@ -131,18 +132,16 @@ onMounted(() => run(load))
         </code>
       </section>
       <form class="max-w-sm space-y-3" @submit.prevent="enable">
-        <Label for="tfa-setup-code">{{ t('twoFactor.enterCode') }}</Label>
-        <Input
+        <TwoFactorCodeInput
           id="tfa-setup-code"
           v-model="code"
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          maxlength="7"
-          required
+          :label="t('twoFactor.enterCode')"
         />
         <p class="text-xs text-muted-foreground">{{ t('twoFactor.signsOutOthers') }}</p>
         <div class="flex gap-2">
-          <Button type="submit" :disabled="busy">{{ t('twoFactor.enable') }}</Button>
+          <Button type="submit" :disabled="busy || code.length < 6">
+            {{ t('twoFactor.enable') }}
+          </Button>
           <Button type="button" variant="outline" :disabled="busy" @click="cancelSetup">
             {{ t('common.cancel') }}
           </Button>
@@ -179,5 +178,5 @@ onMounted(() => run(load))
       :submit-label="t('twoFactor.replaceCodes')"
       :action="replaceCodes"
     />
-  </div>
+  </section>
 </template>

@@ -23,7 +23,7 @@ function download() {
 <template>
   <div class="space-y-4">
     <div>
-      <h2 class="text-lg font-semibold">{{ t('twoFactor.recoveryCodes') }}</h2>
+      <h3 class="font-semibold">{{ t('twoFactor.recoveryCodes') }}</h3>
       <p class="text-sm text-muted-foreground">{{ t('twoFactor.recoveryCodesOnce') }}</p>
     </div>
     <ul class="grid gap-x-6 gap-y-2 rounded-md border p-4 font-mono text-sm sm:grid-cols-2">

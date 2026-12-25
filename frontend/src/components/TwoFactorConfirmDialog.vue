@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
+import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -66,16 +67,22 @@ async function submit() {
             required
           />
         </div>
-        <div class="space-y-2">
-          <Label for="tfa-code">{{ t('twoFactor.codeOrRecovery') }}</Label>
-          <Input id="tfa-code" v-model="code" autocomplete="one-time-code" maxlength="64" required />
-        </div>
+        <TwoFactorCodeInput
+          id="tfa-code"
+          v-model="code"
+          :label="t('twoFactor.enterCode')"
+          allow-recovery
+        />
         <p v-if="error" role="alert" class="text-sm break-words text-destructive">{{ error }}</p>
         <DialogFooter>
           <Button type="button" variant="outline" :disabled="busy" @click="open = false">
             {{ t('common.cancel') }}
           </Button>
-          <Button type="submit" :variant="destructive ? 'destructive' : 'default'" :disabled="busy">
+          <Button
+            type="submit"
+            :variant="destructive ? 'destructive' : 'default'"
+            :disabled="busy || code.length < 6"
+          >
             {{ submitLabel }}
           </Button>
         </DialogFooter>
