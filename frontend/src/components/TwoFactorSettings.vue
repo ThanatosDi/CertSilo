@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
+import ConfirmIdentityDialog from '@/components/ConfirmIdentityDialog.vue'
 import QrCode from '@/components/QrCode.vue'
 import RecoveryCodes from '@/components/RecoveryCodes.vue'
-import TwoFactorConfirmDialog from '@/components/TwoFactorConfirmDialog.vue'
 import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -163,7 +163,7 @@ onMounted(() => run(load))
 
     <p v-if="error" role="alert" class="text-sm break-words text-destructive">{{ error }}</p>
 
-    <TwoFactorConfirmDialog
+    <ConfirmIdentityDialog
       v-model:open="disableOpen"
       :title="t('twoFactor.disable')"
       :description="t('twoFactor.disableDescription')"
@@ -171,7 +171,7 @@ onMounted(() => run(load))
       destructive
       :action="disable"
     />
-    <TwoFactorConfirmDialog
+    <ConfirmIdentityDialog
       v-model:open="replaceOpen"
       :title="t('twoFactor.replaceCodes')"
       :description="t('twoFactor.replaceDescription')"

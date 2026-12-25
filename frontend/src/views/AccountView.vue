@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ChangePasswordForm from '@/components/ChangePasswordForm.vue'
+import PasskeySettings from '@/components/PasskeySettings.vue'
 import TwoFactorSettings from '@/components/TwoFactorSettings.vue'
 import { t } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -17,5 +18,6 @@ const auth = useAuthStore()
     </div>
     <ChangePasswordForm />
     <TwoFactorSettings class="border-t pt-8" />
+    <PasskeySettings class="border-t pt-8" />
   </div>
 </template>

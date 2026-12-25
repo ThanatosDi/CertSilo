@@ -15,14 +15,21 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { t } from '@/i18n'
 
-const props = defineProps<{
-  title: string
-  description: string
-  submitLabel: string
-  destructive?: boolean
-  /** Returns an error message; undefined closes the dialog. */
-  action: (body: { current_password: string; code: string }) => Promise<string | undefined>
-}>()
+const props = withDefaults(
+  defineProps<{
+    title: string
+    description: string
+    submitLabel: string
+    destructive?: boolean
+    /** Ask for a two-factor code too. */
+    codeRequired?: boolean
+    /** Returns an error message; undefined closes the dialog. */
+    action: (body: { current_password: string; code: string }) => Promise<string | undefined>
+  }>(),
+  { codeRequired: true },
+)
+/** The action succeeded and the dialog is closed. */
+const emit = defineEmits<{ done: [] }>()
 const open = defineModel<boolean>('open', { required: true })
 
 const password = ref('')
@@ -40,7 +47,10 @@ async function submit() {
   try {
     const message = await props.action({ current_password: password.value, code: code.value })
     if (message) error.value = message
-    else open.value = false
+    else {
+      open.value = false
+      emit('done')
+    }
   } catch {
     error.value = t('common.offline')
   } finally {
@@ -57,6 +67,7 @@ async function submit() {
         <DialogDescription>{{ description }}</DialogDescription>
       </DialogHeader>
       <form class="space-y-4" @submit.prevent="submit">
+        <slot />
         <div class="space-y-2">
           <Label for="tfa-password">{{ t('password.current') }}</Label>
           <Input
@@ -68,6 +79,7 @@ async function submit() {
           />
         </div>
         <TwoFactorCodeInput
+          v-if="codeRequired"
           id="tfa-code"
           v-model="code"
           :label="t('twoFactor.enterCode')"
@@ -81,7 +93,7 @@ async function submit() {
           <Button
             type="submit"
             :variant="destructive ? 'destructive' : 'default'"
-            :disabled="busy || code.length < 6"
+            :disabled="busy || (codeRequired && code.length < 6)"
           >
             {{ submitLabel }}
           </Button>
