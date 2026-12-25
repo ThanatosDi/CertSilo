@@ -93,6 +93,7 @@ def audit_rows(db, action: str | None = None) -> list[AuditLog]:
         "/api/secret-managers",
         "/api/secret-managers/types",
         "/api/audit-logs",
+        "/api/notification-channels",
         "/api/auth/me",
     ],
 )

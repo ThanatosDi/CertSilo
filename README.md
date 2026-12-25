@@ -82,6 +82,17 @@ cd frontend && pnpm build
 - **刪除 DNS Provider**：使用它的憑證會保留，但無法再續期，每日掃描也會跳過；編輯憑證改選其他 provider 即可恢復。
 - **刪除憑證**：同時刪除磁碟上的憑證與私鑰，不會向 CA 撤銷。簽發進行中時拒絕刪除。
 
+## 通知
+
+系統設定 → 通知（`/settings/notifications`）。使用 [Apprise](https://github.com/caronc/apprise) 發送，每個管道填一個 [Apprise URL](https://github.com/caronc/apprise/wiki)（Discord、Slack、Telegram、Email、ntfy、Webhook 等）。
+
+- **事件**：簽發 / 續期失敗、簽發 / 續期成功（實際取得新憑證時才發送）。測試簽發不會通知。失敗的憑證每日掃描會重試，持續失敗時每天通知一次。
+- **內容**：憑證名稱、網域、到期日，失敗時加上錯誤原因，會送到你設定的服務。
+- **保存**：URL 含認證，加密後存 DB，不會再顯示，也不寫入 log 或 audit log。
+- **發送失敗**：最多重試 3 次，結果顯示在「最近發送」，不影響簽發。簽發完成後、通知排入佇列前 worker 若中斷，該次通知不會補發。服務已收到但回應逾時的話，重試會造成重複通知。
+- **限制**：不能引用 server 上的檔案（例如 `?template=/path`），避免內容外流；不支援 `syslog://`。
+- **內網位址**：允許使用，自架的 ntfy、Gotify 等服務才能設定。因此登入的使用者可讓 server 對內網發出請求。
+
 ## 加密設計
 
 ```
@@ -110,7 +121,7 @@ DNS Provider 只接受 `lego dnshelp` 列出的 provider 與環境變數；不�
 
 外部 backend 一律 read-only：key 由使用者自行存入 vault，CertSilo 只存 ref。
 
-Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session：每次讀取都在臨時目錄開一個私有 session（login → `item view` → `logout --force` → 刪除目錄），所以不受 session 2 小時期限影響，也不會在磁碟留下 session / key。PAT 本身有強制期限（`pass-cli pat create --expiration`，最長 `1y`）；`pat renew` 會產生新的 token 字串，需更新到 CertSilo（目前只能透過 API `PATCH /api/secret-managers/{id}`）。
+Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session：每次讀取都在臨時目錄開一個私有 session（login → `item view` → `logout --force` → 刪除目錄），所以不受 session 2 小時期限影響，也不會在磁碟留下 session / key。PAT 本身有強制期限（`pass-cli pat create --expiration`，最長 `1y`）；`pat renew` 會產生新的 token 字串，需更新到 CertSilo（系統設定 → Secret Managers → 編輯，儲存前可先測試連線）。
 
 啟用 Proton Pass：image 不內建 `pass-cli`，請自行下載並 mount 進 `certsilo` container：
 
@@ -134,6 +145,7 @@ backend/
     lego/providers.py  由 `lego dnshelp` 取得支援的 DNS provider 清單
     serve.py        單一 container 的啟動程式（API + worker + beat）
     worker/         Celery app + tasks（簽發 / 續期 / 每日掃描）
+    notifications.py  以 Apprise 發送通知
     crypto.py       Argon2id + HKDF + Fernet
     bootstrap.py    啟動時導出 root key 並驗證
     spa.py          提供編譯後的 Vue SPA（CERTSILO_STATIC_DIR，未知路徑回 index.html）
@@ -141,7 +153,7 @@ backend/
   migrations/       Alembic
   tests/
 frontend/
-  src/views/        憑證 · DNS Providers · ACME 帳號 · 系統設定（Secret Managers · Audit log · 系統總覽）
+  src/views/        憑證 · DNS Providers · ACME 帳號 · 系統設定（Secret Managers · 通知 · Audit log · 系統總覽）
   src/lib/api.ts    openapi-fetch client（型別由後端 OpenAPI 產生）
 ```
 

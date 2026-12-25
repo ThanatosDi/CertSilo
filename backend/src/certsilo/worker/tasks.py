@@ -6,11 +6,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 
 from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
-from certsilo.crypto import context_for, get_cipher
+from certsilo.crypto import DecryptionError, context_for, get_cipher
 from certsilo.db import SessionLocal
 from certsilo.lego.providers import InvalidProviderConfig, ProviderListError, check_config
 from certsilo.lego.runner import (
@@ -20,7 +20,21 @@ from certsilo.lego.runner import (
     remove_certificate_files,
     run_lego,
 )
-from certsilo.models import AuditLog, Certificate, CertificateStatus, DnsProvider
+from certsilo.models import (
+    AuditLog,
+    Certificate,
+    CertificateStatus,
+    DnsProvider,
+    NotificationChannel,
+)
+from certsilo.notifications import (
+    Event,
+    InvalidNotificationUrl,
+    NotificationError,
+    certificate_message,
+    decrypt_url,
+    send,
+)
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
@@ -30,6 +44,7 @@ log = logging.getLogger(__name__)
 
 ISSUE_ACTION = "certificate.issue"
 DRY_RUN_SERVER = "letsencrypt-staging"
+NOTIFY_MAX_RETRIES = 3
 PROVIDER_DELETED = "the DNS provider of this certificate was deleted"
 
 
@@ -44,6 +59,32 @@ def _audit_issue(session, cert: Certificate, force: bool, error: str | None = No
         success=error is None,
         detail=detail,
     )
+
+
+def _notify(session, event: Event, cert_id: uuid.UUID) -> None:
+    """Queue one task per channel. Call after commit; must not affect the issuance result."""
+    try:
+        cert = session.get(Certificate, cert_id)
+        if cert is None:  # deleted meanwhile
+            return
+        # Written now: the certificate may have changed by the time of a retry.
+        title, body = certificate_message(event, cert)
+        channels = session.scalars(
+            select(NotificationChannel).where(NotificationChannel.enabled.is_(True))
+        ).all()
+        channel_ids = [str(channel.id) for channel in channels if event in channel.events]
+    except Exception:
+        log.exception("could not prepare notifications for certificate %s", cert_id)
+        return
+    for channel_id in channel_ids:
+        try:
+            send_notification.delay(channel_id, event.value, title, body)
+        except Exception:
+            log.exception(
+                "could not queue the notification for certificate %s, channel %s",
+                cert_id,
+                channel_id,
+            )
 
 
 def _exists(session, cert_id: uuid.UUID) -> bool:
@@ -82,6 +123,7 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             cert.status, cert.last_error = CertificateStatus.FAILED, PROVIDER_DELETED
             _audit_issue(session, cert, force, cert.last_error)
             session.commit()
+            _notify(session, Event.CERTIFICATE_FAILED, cert_id)
             return "failed"
 
         try:
@@ -91,6 +133,7 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             cert.status, cert.last_error = CertificateStatus.FAILED, f"{prefix}: {exc}"
             _audit_issue(session, cert, force, cert.last_error)
             session.commit()
+            _notify(session, Event.CERTIFICATE_FAILED, cert_id)
             return "failed"
 
         eab_hmac = (
@@ -124,13 +167,16 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             cert.last_error = result.error_summary()
             _audit_issue(session, cert, force, cert.last_error)
             session.commit()
-            # TODO: notify (email / Slack / webhook)
+            _notify(session, Event.CERTIFICATE_FAILED, cert_id)
             return "failed"
 
+        previous = cert.not_after
         cert.not_after = read_not_after(certificate_file(settings, req.account_id, cert.name))
         cert.status, cert.last_error = CertificateStatus.VALID, None
         _audit_issue(session, cert, force)
         session.commit()
+        if cert.not_after != previous:  # lego also succeeds when a renewal was not due yet
+            _notify(session, Event.CERTIFICATE_ISSUED, cert_id)
         return "ok"
 
 
@@ -194,6 +240,41 @@ def dry_run_certificate(certificate_id: str) -> str:
         )
         session.commit()
         return "failed" if error else "ok"
+
+
+@celery_app.task(
+    name="certsilo.worker.tasks.send_notification", bind=True, max_retries=NOTIFY_MAX_RETRIES
+)
+def send_notification(self, channel_id: str, event: str, title: str, body: str) -> str:
+    with SessionLocal() as session:
+        channel = session.get(NotificationChannel, uuid.UUID(channel_id))
+        if channel is None or not channel.enabled:  # changed while queued
+            return "skipped"
+        error, temporary = None, False
+        try:
+            url = decrypt_url(get_cipher(), channel)
+            session.commit()  # no open transaction while waiting for the service
+            send(url, title, body, failure=event == Event.CERTIFICATE_FAILED)
+        except NotificationError as exc:
+            error, temporary = str(exc), True
+        except (InvalidNotificationUrl, DecryptionError) as exc:
+            error = str(exc)
+
+        # Not through the object: the channel may have been deleted while sending.
+        session.execute(
+            update(NotificationChannel)
+            .where(NotificationChannel.id == uuid.UUID(channel_id))
+            .values(
+                last_status=f"error: {error}" if error else "ok", last_sent_at=datetime.now(UTC)
+            )
+        )
+        session.commit()
+    if error is None:
+        return "ok"
+    log.warning("notification channel %s failed: %s", channel_id, error)
+    if temporary and self.request.retries < NOTIFY_MAX_RETRIES:
+        raise self.retry(countdown=60 * 2**self.request.retries)
+    return "failed"
 
 
 @celery_app.task(name="certsilo.worker.tasks.scan_renewals")

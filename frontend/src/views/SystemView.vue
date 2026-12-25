@@ -20,6 +20,7 @@ const NOTES: Record<string, string> = {
   python: 'API 與 worker 的執行環境',
   uv: 'Python 套件管理',
   lego: '簽發與續期憑證',
+  apprise: '發送通知',
   pass_cli: '選用。不含在 image 內，需自行 mount 進容器',
   gcp_secret_manager: 'Python SDK：google-cloud-secret-manager',
   onepassword: 'Python SDK：onepassword-sdk',
