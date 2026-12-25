@@ -122,7 +122,10 @@ async function save() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+    <DialogContent
+      class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+      @pointer-down-outside.prevent
+    >
       <DialogHeader>
         <DialogTitle class="break-words">{{ t('certificates.editTitle', { name: certificate?.name }) }}</DialogTitle>
         <DialogDescription>

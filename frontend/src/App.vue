@@ -32,8 +32,8 @@ async function logout() {
 
 <template>
   <RouterView v-if="route.meta.public" />
-  <div v-else class="flex min-h-screen bg-background text-foreground">
-    <aside class="flex w-60 shrink-0 flex-col border-r bg-sidebar p-4">
+  <div v-else class="flex h-dvh bg-background text-foreground">
+    <aside class="flex w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar p-4">
       <div class="mb-6 px-2 text-lg font-semibold">CertSilo</div>
       <nav class="flex flex-col gap-1">
         <RouterLink
@@ -70,7 +70,7 @@ async function logout() {
         </button>
       </div>
     </aside>
-    <main class="flex-1 p-8">
+    <main class="min-w-0 flex-1 overflow-y-auto p-8">
       <RouterView />
     </main>
   </div>

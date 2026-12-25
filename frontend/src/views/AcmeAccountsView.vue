@@ -149,7 +149,10 @@ onMounted(load)
     </Table>
 
     <Dialog v-model:open="createOpen">
-      <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+        @pointer-down-outside.prevent
+      >
         <DialogHeader>
           <DialogTitle>{{ t('acme.newTitle') }}</DialogTitle>
           <DialogDescription>{{ t('acme.newDescription') }}</DialogDescription>
