@@ -145,17 +145,49 @@ def run_lego(
     eab_hmac: str | None = None,
 ) -> LegoResult:
     account_path(settings, req.account_id).mkdir(parents=True, exist_ok=True, mode=0o700)
+    return _run(
+        build_command(settings, req), build_env(dns_env, eab_hmac), settings.lego_timeout_seconds
+    )
+
+
+def _run(command: list[str], env: dict[str, str], timeout: float) -> LegoResult:
     try:
-        proc = subprocess.run(
-            build_command(settings, req),
-            env=build_env(dns_env, eab_hmac),
-            capture_output=True,
-            text=True,
-            timeout=settings.lego_timeout_seconds,
-        )
+        proc = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        return LegoResult(-1, exc.stdout or "", f"lego timed out after {exc.timeout}s")
+        stdout = exc.stdout or ""
+        if isinstance(stdout, bytes):  # on POSIX, despite text=True
+            stdout = stdout.decode(errors="replace")
+        return LegoResult(-1, stdout, f"lego timed out after {exc.timeout}s")
     return LegoResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+REVOKE_TIMEOUT_SECONDS = 60
+
+
+def revoke_with_lego(
+    settings: Settings, account_id: str, email: str, server: str, cert_name: str, reason: int
+) -> LegoResult:
+    """Revoke the certificate on disk at the CA. ``reason`` is an RFC 5280 code.
+
+    Also succeeds if it is revoked already, e.g. when an earlier attempt timed out.
+    """
+    command = [
+        settings.lego_bin,
+        "certificates",
+        "revoke",
+        "--email", email,
+        "--server", server,
+        "--path", str(account_path(settings, account_id)),
+        "--cert.name", cert_name,
+        "--reason", str(reason),
+        "--keep",  # by default lego archives the files, including the private key
+        "--log.format", "json",
+    ]  # fmt: skip
+    result = _run(command, build_env({}), REVOKE_TIMEOUT_SECONDS)
+    output = result.stdout + result.stderr
+    if not result.ok and "urn:ietf:params:acme:error:alreadyRevoked" in output:
+        return LegoResult(0, result.stdout, result.stderr)
+    return result
 
 
 def read_not_after(cert_file: Path) -> datetime:

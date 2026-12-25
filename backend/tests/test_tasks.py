@@ -124,6 +124,7 @@ def test_scan_skips_drafts_and_certificates_without_provider(db, monkeypatch):
     queued = []
     monkeypatch.setattr(tasks.obtain_certificate, "delay", queued.append)
     _add(db, "draft.example.com", status=CertificateStatus.DRAFT)
+    _add(db, "revoked.example.com", status=CertificateStatus.REVOKED)
     _add(db, "orphan.example.com", dns=False, status=CertificateStatus.FAILED)
     _add(
         db,
@@ -263,3 +264,14 @@ def test_changed_key_type_forces_renewal(db, monkeypatch, tmp_path, stored, forc
     )
     tasks.obtain_certificate(str(cert_id))
     assert [req.renew_force for req in calls] == [forced]
+
+
+def test_queued_task_does_not_reissue_a_revoked_certificate(db, monkeypatch):
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.REVOKED)
+    assert tasks.obtain_certificate(str(cert_id), force=True) == "skipped"
+    with db() as s:
+        assert s.get(Certificate, cert_id).status == "revoked"

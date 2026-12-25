@@ -13,13 +13,16 @@ from certsilo.lego.runner import (
     account_path,
     certificate_file,
     remove_certificate_files_everywhere,
+    revoke_with_lego,
 )
 from certsilo.models import AcmeAccount, Certificate, CertificateStatus, DnsProvider
 from certsilo.schemas import (
+    REVOCATION_REASONS,
     AcmeAccountCreate,
     AcmeAccountOut,
     CertificateCreate,
     CertificateOut,
+    CertificateRevoke,
     CertificateUpdate,
 )
 from certsilo.worker.lock import issuance_lock
@@ -146,8 +149,8 @@ def update_certificate(
     """Change the settings of a certificate; its name is fixed.
 
     New domains, key type or ACME account need a new certificate, which is requested at once
-    (not for a draft). The current one stays in place until that succeeds. A new DNS provider
-    alone takes effect at the next issuance or renewal.
+    (not for a draft or a revoked one). The current one stays in place until that succeeds.
+    A new DNS provider alone takes effect at the next issuance or renewal.
     """
     # Held until the commit: a running issuance would otherwise finish with the old settings
     # and report them as valid.
@@ -182,7 +185,10 @@ def update_certificate(
         if not changes:
             return cert
 
-        reissue = reissue and cert.status != CertificateStatus.DRAFT
+        reissue = reissue and cert.status not in (
+            CertificateStatus.DRAFT,
+            CertificateStatus.REVOKED,
+        )
         if reissue:
             if cert.dns_provider_id is None:
                 raise HTTPException(status.HTTP_409_CONFLICT, PROVIDER_DELETED)
@@ -231,6 +237,82 @@ def delete_certificate(
     session.commit()
 
 
+def _issuing_account(session: SessionDep, settings: Settings, cert: Certificate):
+    """The account the certificate on disk was issued with; None if there is no certificate."""
+    # Another one than cert.acme_account if that was changed and the reissue has not succeeded.
+    others = session.scalars(select(AcmeAccount).where(AcmeAccount.id != cert.acme_account_id))
+    for account in (cert.acme_account, *others):
+        if certificate_file(settings, str(account.id), cert.name).exists():
+            return account
+    return None
+
+
+@router.post("/certificates/{cert_id}/revoke", response_model=CertificateOut)
+def revoke_certificate(
+    cert_id: uuid.UUID,
+    body: CertificateRevoke,
+    session: SessionDep,
+    settings: SettingsDep,
+    audit: AuditDep,
+):
+    """Revoke the current certificate at its CA and delete it and its private key.
+
+    It is not renewed any more, until it is requested again with /renew. If the files cannot be
+    deleted, ``last_error`` says so and ``not_after`` is kept; revoking again retries that.
+    """
+    with issuance_lock(session.get_bind(), cert_id) as locked:
+        cert = session.get(Certificate, cert_id)
+        if cert is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+        if not locked or (cert.status == CertificateStatus.PENDING and _is_running(cert, settings)):
+            raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
+        account = _issuing_account(session, settings, cert)
+        if account is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "there is no issued certificate")
+        session.commit()  # no open transaction while waiting for the CA
+
+        result = revoke_with_lego(
+            settings,
+            str(account.id),
+            account.email,
+            account.server,
+            cert.name,
+            REVOCATION_REASONS[body.reason],
+        )
+        detail = {"name": cert.name, "domains": cert.domains, "reason": body.reason}
+        error = None if result.ok else result.error_summary()
+        if error:
+            detail["error"] = error[:500]
+        audit.record(
+            "certificate.revoke",
+            target_type="certificate",
+            target_id=cert_id,
+            success=error is None,
+            detail=detail,
+        )
+        if error:
+            session.commit()
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"not revoked: {error}")
+        name = cert.name
+        exists = select(Certificate.id).where(Certificate.id == cert_id)
+        if session.scalar(exists):
+            cert.status, cert.last_error = CertificateStatus.REVOKED, None
+        # Saved before the files are deleted: the revocation is final, even if that fails.
+        session.commit()
+        error = None
+        try:
+            remove_certificate_files_everywhere(settings, name)
+        except OSError as exc:
+            log.exception("could not delete the files of revoked certificate %s", cert_id)
+            error = f"revoked, but its files could not be deleted: {exc.strerror}"
+        if session.scalar(exists):
+            cert.last_error = error
+            if error is None:
+                cert.not_after = None
+        session.commit()
+    return cert
+
+
 def _renewable(session: SessionDep, cert_id: uuid.UUID) -> Certificate:
     cert = session.get(Certificate, cert_id)
     if cert is None:
@@ -255,12 +337,42 @@ def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
     return {"task_id": dry_run_certificate.delay(str(cert_id)).id}
 
 
+def _reset_revoked(session: SessionDep, settings: Settings, cert: Certificate) -> None:
+    """Make a revoked certificate ready to be issued again."""
+    # The revocation may still be deleting files; the new task would be skipped meanwhile.
+    with issuance_lock(session.get_bind(), cert.id) as locked:
+        if not locked:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "the certificate is being revoked or issued; try again"
+            )
+        session.refresh(cert)
+        if cert.status != CertificateStatus.REVOKED:  # requested again by someone else
+            return
+        # Any that revoking could not delete: lego would take them for the current certificate.
+        try:
+            remove_certificate_files_everywhere(settings, cert.name)
+        except OSError as exc:
+            log.exception("could not delete the files of revoked certificate %s", cert.id)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                f"the files of the revoked certificate could not be deleted: {exc.strerror}",
+            ) from exc
+        cert.status, cert.not_after, cert.last_error = CertificateStatus.PENDING, None, None
+        session.commit()
+
+
 @router.post("/certificates/{cert_id}/renew", status_code=status.HTTP_202_ACCEPTED)
 def renew_certificate(
-    cert_id: uuid.UUID, session: SessionDep, audit: AuditDep, force: bool = False
+    cert_id: uuid.UUID,
+    session: SessionDep,
+    settings: SettingsDep,
+    audit: AuditDep,
+    force: bool = False,
 ):
     cert = _renewable(session, cert_id)
-    if cert.status == CertificateStatus.DRAFT:
+    if cert.status == CertificateStatus.REVOKED:
+        _reset_revoked(session, settings, cert)
+    elif cert.status == CertificateStatus.DRAFT:
         cert.status = CertificateStatus.PENDING
         session.commit()  # before the task starts, so it cannot overwrite the task's result
     task = obtain_certificate.delay(str(cert_id), force=force)

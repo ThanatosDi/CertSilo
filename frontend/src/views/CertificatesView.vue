@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { PencilIcon, TrashIcon } from '@lucide/vue'
+import { BanIcon, PencilIcon, TrashIcon } from '@lucide/vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import EditCertificateDialog from '@/components/EditCertificateDialog.vue'
 import NewCertificateDialog from '@/components/NewCertificateDialog.vue'
+import RevokeCertificateDialog from '@/components/RevokeCertificateDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,6 +28,7 @@ const statusVariant = {
   valid: 'secondary',
   pending: 'outline',
   failed: 'destructive',
+  revoked: 'outline',
 } as const
 
 function isRunning(c: Schemas['CertificateOut']) {
@@ -71,10 +73,16 @@ async function dryRun(id: string) {
 const target = ref<Schemas['CertificateOut']>()
 const editOpen = ref(false)
 const deleteOpen = ref(false)
+const revokeOpen = ref(false)
 
 function edit(cert: Schemas['CertificateOut']) {
   target.value = cert
   editOpen.value = true
+}
+
+function askRevoke(cert: Schemas['CertificateOut']) {
+  target.value = cert
+  revokeOpen.value = true
 }
 
 function askRemove(cert: Schemas['CertificateOut']) {
@@ -175,11 +183,17 @@ onUnmounted(() => {
             </Button>
             <Button
               size="sm"
-              :variant="c.status === 'draft' ? 'default' : 'outline'"
+              :variant="c.status === 'draft' || c.status === 'revoked' ? 'default' : 'outline'"
               :disabled="!c.dns_provider_id || isRunning(c)"
               @click="renew(c.id)"
             >
-              {{ c.status === 'draft' ? t('certificates.issue') : t('certificates.renew') }}
+              {{
+                c.status === 'draft'
+                  ? t('certificates.issue')
+                  : c.status === 'revoked'
+                    ? t('certificates.reissue')
+                    : t('certificates.renew')
+              }}
             </Button>
             <Button
               size="icon-sm"
@@ -189,6 +203,17 @@ onUnmounted(() => {
               @click="edit(c)"
             >
               <PencilIcon />
+            </Button>
+            <Button
+              v-if="c.not_after"
+              size="icon-sm"
+              variant="ghost"
+              :title="t('certificates.revoke')"
+              :aria-label="t('certificates.revokeItem', { name: c.name })"
+              :disabled="c.status === 'pending'"
+              @click="askRevoke(c)"
+            >
+              <BanIcon />
             </Button>
             <Button
               size="icon-sm"
@@ -209,6 +234,7 @@ onUnmounted(() => {
     </Table>
 
     <EditCertificateDialog v-model:open="editOpen" :certificate="target" @saved="load" />
+    <RevokeCertificateDialog v-model:open="revokeOpen" :certificate="target" @revoked="load" />
     <ConfirmDeleteDialog
       v-model:open="deleteOpen"
       :title="t('certificates.deleteTitle', { name: target?.name })"

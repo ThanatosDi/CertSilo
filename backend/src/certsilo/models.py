@@ -87,6 +87,7 @@ class CertificateStatus(enum.StrEnum):
     PENDING = "pending"
     VALID = "valid"
     FAILED = "failed"
+    REVOKED = "revoked"  # its files are deleted; not issued again unless requested
 
 
 class Certificate(TimestampMixin, Base):

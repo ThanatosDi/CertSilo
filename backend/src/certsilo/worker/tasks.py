@@ -104,7 +104,8 @@ def _dns_env(settings, cipher, provider: DnsProvider) -> dict[str, str]:
 def obtain_certificate(certificate_id: str, force: bool = False) -> str:
     """Issue or renew one certificate (lego v5 ``run`` handles both).
 
-    Skipped, without touching the certificate, while another task is issuing it.
+    Skipped, without touching the certificate, while another task is issuing it, or if it was
+    revoked and not requested again.
     """
     settings = get_settings()
     cipher = get_cipher()
@@ -117,6 +118,8 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         cert = session.get(Certificate, cert_id)
         if cert is None:
             return "missing"
+        if cert.status == CertificateStatus.REVOKED:  # revoked while the task was queued
+            return "skipped"
         account = cert.acme_account
         cert.last_run_at = datetime.now(UTC)
         # Commit now: otherwise the row stays locked while lego runs (minutes).
@@ -295,7 +298,7 @@ def scan_renewals() -> int:
     with SessionLocal() as session:
         ids = session.scalars(
             select(Certificate.id).where(
-                Certificate.status != CertificateStatus.DRAFT,
+                Certificate.status.not_in([CertificateStatus.DRAFT, CertificateStatus.REVOKED]),
                 Certificate.dns_provider_id.is_not(None),
                 or_(
                     Certificate.not_after.is_(None),
