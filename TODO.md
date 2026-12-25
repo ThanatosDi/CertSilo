@@ -10,7 +10,6 @@
 - [ ] 角色權限：目前所有帳號權限相同（例如唯讀帳號、限制誰能看私鑰）
 - [ ] Web UI 使用者管理：目前只能用 `certsilo user` CLI
 
-- [ ] 通知（Email / Slack / Webhook）：簽發 / 續期失敗時觸發（`backend/src/certsilo/worker/tasks.py` 的 `TODO: notify`）
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
 - [ ] Deploy hooks：憑證更新成功後執行（reload 服務、推送到目標主機等）
 - [ ] Docker secrets（`compose.yml`）：`CERTSILO_ENCRYPTION_KEY`、DB 密碼、Redis 密碼改用 `/run/secrets` 的檔案，不出現在 `docker inspect`

@@ -41,6 +41,11 @@ export const router = createRouter({
           component: () => import('@/views/SecretManagersView.vue'),
         },
         {
+          path: 'notifications',
+          name: 'notifications',
+          component: () => import('@/views/NotificationsView.vue'),
+        },
+        {
           path: 'audit-logs',
           name: 'audit-logs',
           component: () => import('@/views/AuditLogView.vue'),

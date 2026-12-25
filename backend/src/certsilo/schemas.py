@@ -3,9 +3,19 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 class ORM(BaseModel):
@@ -57,6 +67,63 @@ class SecretManagerOut(ORM):
     type: str
     enabled: bool
     last_checked_at: datetime | None
+    last_status: str | None
+
+
+# --- Notifications -----------------------------------------------------------
+
+NotificationEvent = Literal["certificate.issued", "certificate.failed"]
+NotificationEvents = Annotated[
+    list[NotificationEvent], Field(min_length=1), AfterValidator(lambda v: sorted(set(v)))
+]
+AppriseUrl = Annotated[
+    SecretStr,
+    Field(min_length=1, max_length=4000),
+    AfterValidator(lambda v: SecretStr(v.get_secret_value().strip())),
+]
+ChannelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class NotificationChannelCreate(BaseModel):
+    name: ChannelName
+    url: AppriseUrl
+    events: NotificationEvents
+    enabled: bool = True
+
+
+class NotificationChannelUpdate(BaseModel):
+    """Omitted fields are kept."""
+
+    name: ChannelName | None = None
+    url: AppriseUrl | None = None
+    events: NotificationEvents | None = None
+    enabled: bool | None = None
+
+
+class NotificationChannelTest(BaseModel):
+    url: AppriseUrl | None = None
+    channel_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_required(self) -> Self:
+        if self.url is None and self.channel_id is None:
+            raise ValueError("url or channel_id is required")
+        return self
+
+
+class NotificationChannelTestOut(BaseModel):
+    ok: bool
+    error: str | None
+    service: str
+
+
+class NotificationChannelOut(ORM):
+    id: uuid.UUID
+    name: str
+    service: str
+    events: list[NotificationEvent]
+    enabled: bool
+    last_sent_at: datetime | None
     last_status: str | None
 
 

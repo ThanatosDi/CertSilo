@@ -31,6 +31,7 @@ const categories = [
   { value: 'acme_account.', label: 'ACME account' },
   { value: 'dns_provider.', label: 'DNS Provider' },
   { value: 'secret_manager.', label: 'Secret Manager' },
+  { value: 'notification_channel.', label: '通知' },
   { value: 'user.', label: '使用者（CLI）' },
 ]
 
@@ -54,6 +55,10 @@ const actionLabels: Record<string, string> = {
   'secret_manager.update': '修改 Secret Manager',
   'secret_manager.test': '測試 Secret Manager',
   'secret_manager.delete': '刪除 Secret Manager',
+  'notification_channel.create': '新增通知管道',
+  'notification_channel.update': '編輯通知管道',
+  'notification_channel.test': '測試通知',
+  'notification_channel.delete': '刪除通知管道',
   'audit.purge': '清理過期 Audit log',
   'user.create': '建立使用者',
   'user.set_password': '重設密碼',

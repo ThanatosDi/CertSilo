@@ -42,9 +42,9 @@ def test_versions(overview, tmp_path):
     cli = _script(tmp_path / "pass-cli", "echo 'pass-cli 1.2.3'")
     result = overview(cli)
     ids = list(result)
-    assert ids[:4] == ["python", "uv", "lego", "pass_cli"]
+    assert ids[:5] == ["python", "uv", "lego", "pass_cli", "apprise"]
     # SDKs follow in provider registration order.
-    assert set(ids[4:]) == {"gcp_secret_manager", "onepassword", "bitwarden"}
+    assert set(ids[5:]) == {"gcp_secret_manager", "onepassword", "bitwarden"}
     assert result["python"]["status"] == "ok"
     assert result["lego"]["version"] == "5.9.0"
     assert result["pass_cli"] == {
@@ -59,7 +59,8 @@ def test_secret_manager_sdks(overview, tmp_path, monkeypatch):
     def _version(name):
         if name == "bitwarden-sdk":
             raise PackageNotFoundError(name)
-        return {"google-cloud-secret-manager": "2.33.0", "onepassword-sdk": "0.5.0"}[name]
+        versions = {"google-cloud-secret-manager": "2.33.0", "onepassword-sdk": "0.5.0"}
+        return versions.get(name, "1.0")
 
     monkeypatch.setattr(system, "version", _version)
     result = overview(tmp_path / "nope")

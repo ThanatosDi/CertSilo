@@ -76,6 +76,7 @@ def get_system_overview(settings: SettingsDep):
             _binary("uv", "uv", "uv"),
             _binary("lego", "lego", settings.lego_bin),
             _binary("pass_cli", "Proton Pass CLI", str(settings.proton_pass_bin)),
+            _package("apprise", "Apprise", "apprise"),
             *(
                 _package(cls.type, cls.display_name, cls.distribution)
                 for cls in all_backend_classes()

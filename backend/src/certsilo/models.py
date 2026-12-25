@@ -115,6 +115,22 @@ class Certificate(TimestampMixin, Base):
     dns_provider: Mapped[DnsProvider | None] = relationship()
 
 
+class NotificationChannel(TimestampMixin, Base):
+    """Where to send notifications: one Apprise URL, which contains the credentials."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    service: Mapped[str] = mapped_column(String(100))  # shown instead of the URL
+    # Encrypted; context notification_channels:{id}:url
+    url_ciphertext: Mapped[str] = mapped_column(Text)
+    events: Mapped[list[str]] = mapped_column(JSON)  # certsilo.notifications.Event values
+    enabled: Mapped[bool] = mapped_column(default=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(Text)
+
+
 # --- Auth ----------------------------------------------------------------------
 
 

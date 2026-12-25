@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const tabs = [
   { to: '/settings/secret-managers', label: 'Secret Managers' },
+  { to: '/settings/notifications', label: '通知' },
   { to: '/settings/audit-logs', label: 'Audit log' },
   { to: '/settings/system', label: '系統總覽' },
 ]
