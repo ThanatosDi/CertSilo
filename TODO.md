@@ -6,7 +6,14 @@
 - [ ] Web UI 使用者管理：目前只能用 `certsilo user` CLI
 
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
-- [ ] Deploy hooks：憑證更新成功後執行（reload 服務、推送到目標主機等）
+- [ ] Deploy hooks（暫緩）：簽發或續期後，以 SSH 把憑證送到目標主機並 reload 服務
+  - 底線：CertSilo 不能取得目標主機的 root、shell、任意命令或 Docker socket；固定 host key；新增目標需輸入密碼與兩步驟驗證碼
+  - 傾向的做法：OpenSSH 內建的 `internal-sftp`，目標主機不需要自訂腳本。只允許在固定目錄更換一個檔案（憑證與私鑰合併的 PEM），寫入暫存檔後以 `posix-rename` 取代，再以 TLS 連線比對指紋，確認已生效
+  - 設定方式：專用使用者（chroot，由 systemd path unit 執行 `nginx -t` 與 reload），或接收憑證的 container（沒有合適的現成 image，需自行發布）。兩者協定相同，都已在測試 container 驗證可行；第一次設定專用使用者需要 root
+  - systemd 注意事項：`PathChanged=` 指向 symlink 時，更換 symlink 不會觸發；service 需要 `StartLimitIntervalSec=0` 與短暫的 `sleep`，否則連續部署後 path unit 會停止監看
+  - 代價：目標主機不檢查網域、憑證鏈與新舊，不會自動切回舊憑證，也沒有檔案大小限制，須由 CertSilo 送出前檢查。另一種做法是固定命令加腳本（`cert-receive`），檢查較完整但設定較多
+  - 研究紀錄：`docs/deploy-hooks/`（`sftp-research.md` 為傾向的做法，`ssh-command-design.html` 為固定命令加腳本的設計與架構圖）
+  - 待決定：能否接受上述代價；是否發布並維護 image；一台主機有多張憑證時，共用一個使用者或每張一個；無法以 TLS 確認的目標是否允許啟用
 - [ ] Docker secrets（`compose.yml`）：`CERTSILO_ENCRYPTION_KEY`、DB 密碼、Redis 密碼改用 `/run/secrets` 的檔案，不出現在 `docker inspect`
   - `config.py` 設定 `secrets_dir`（目錄存在才設）；檔名為 `CERTSILO_<欄位名>`。環境變數優先於 secret，空字串也算，所以 compose 要整行刪除，不能留 `${X:-}`
   - 非 Swarm 時沿用 host 的檔案權限，`uid` / `gid` / `mode` 無效；`certsilo` 以 UID 10001 執行，必須讀得到
