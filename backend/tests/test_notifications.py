@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
+from celery.exceptions import Retry
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
@@ -331,6 +332,30 @@ def test_send_notification(ctx, hook):
     assert len(hook.received) == sent
 
 
+def test_retry_delays(ctx, hook, monkeypatch):
+    channel_id = _create(ctx, hook.url)["id"]
+    hook.status = 500
+    task = tasks.send_notification
+    delays = []
+
+    def _retry(countdown):
+        delays.append(countdown)
+        return Retry()
+
+    monkeypatch.setattr(task, "retry", _retry)
+    for retries in range(tasks.NOTIFY_MAX_RETRIES + 1):
+        task.push_request(retries=retries)
+        try:
+            if retries < tasks.NOTIFY_MAX_RETRIES:
+                with pytest.raises(Retry):
+                    task.run(channel_id, FAILED, "title", "body")
+            else:
+                assert task.run(channel_id, FAILED, "title", "body") == "failed"
+        finally:
+            task.pop_request()
+    assert delays == [60, 120, 240]
+
+
 def test_channel_deleted_while_sending(ctx, hook, monkeypatch):
     channel_id = _create(ctx, hook.url)["id"]
     _delete_while_sending(ctx, monkeypatch, channel_id)
@@ -373,6 +398,14 @@ def test_issuance_notifies_subscribed_channels(ctx, hook, issue):
     assert issue(LegoResult(0, "", ""), renewed) == ("ok", [(both, ISSUED)])
     # Not due yet: lego succeeds without a new certificate.
     assert issue(LegoResult(0, "", ""), renewed) == ("ok", [])
+
+
+def test_first_issuance_notifies(ctx, hook, issue):
+    channel_id = _create(ctx, hook.url, events=[ISSUED])["id"]
+    ctx.session.get(Certificate, ctx.cert_id).not_after = None
+    ctx.session.commit()
+    assert issue(LegoResult(0, "", ""), datetime(2027, 4, 1)) == ("ok", [(channel_id, ISSUED)])
+    assert "2027-04-01" in ctx.queued[0][3]
 
 
 def test_queue_failure_does_not_affect_issuance(ctx, hook, issue, monkeypatch):
