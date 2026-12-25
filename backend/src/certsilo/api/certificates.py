@@ -257,7 +257,8 @@ def revoke_certificate(
 ):
     """Revoke the current certificate at its CA and delete it and its private key.
 
-    It is not renewed any more, until it is requested again with /renew.
+    It is not renewed any more, until it is requested again with /renew. If the files cannot be
+    deleted, ``last_error`` says so and ``not_after`` is kept; revoking again retries that.
     """
     with issuance_lock(session.get_bind(), cert_id) as locked:
         cert = session.get(Certificate, cert_id)
@@ -292,11 +293,22 @@ def revoke_certificate(
         if error:
             session.commit()
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"not revoked: {error}")
-        # Before the status is saved: lego would take a left-over file for the current
-        # certificate when it is requested again.
-        remove_certificate_files_everywhere(settings, cert.name)
-        if session.scalar(select(Certificate.id).where(Certificate.id == cert_id)):
-            cert.status, cert.not_after, cert.last_error = CertificateStatus.REVOKED, None, None
+        name = cert.name
+        exists = select(Certificate.id).where(Certificate.id == cert_id)
+        if session.scalar(exists):
+            cert.status, cert.last_error = CertificateStatus.REVOKED, None
+        # Saved before the files are deleted: the revocation is final, even if that fails.
+        session.commit()
+        error = None
+        try:
+            remove_certificate_files_everywhere(settings, name)
+        except OSError as exc:
+            log.exception("could not delete the files of revoked certificate %s", cert_id)
+            error = f"revoked, but its files could not be deleted: {exc.strerror}"
+        if session.scalar(exists):
+            cert.last_error = error
+            if error is None:
+                cert.not_after = None
         session.commit()
     return cert
 
@@ -327,9 +339,24 @@ def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
 
 @router.post("/certificates/{cert_id}/renew", status_code=status.HTTP_202_ACCEPTED)
 def renew_certificate(
-    cert_id: uuid.UUID, session: SessionDep, audit: AuditDep, force: bool = False
+    cert_id: uuid.UUID,
+    session: SessionDep,
+    settings: SettingsDep,
+    audit: AuditDep,
+    force: bool = False,
 ):
     cert = _renewable(session, cert_id)
+    if cert.status == CertificateStatus.REVOKED:
+        # Any that revoking could not delete: lego would take them for the current certificate.
+        try:
+            remove_certificate_files_everywhere(settings, cert.name)
+        except OSError as exc:
+            log.exception("could not delete the files of revoked certificate %s", cert_id)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                f"the files of the revoked certificate could not be deleted: {exc.strerror}",
+            ) from exc
+        cert.not_after = cert.last_error = None
     if cert.status in (CertificateStatus.DRAFT, CertificateStatus.REVOKED):
         cert.status = CertificateStatus.PENDING
         session.commit()  # before the task starts, so it cannot overwrite the task's result

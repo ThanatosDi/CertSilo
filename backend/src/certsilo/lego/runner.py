@@ -184,7 +184,8 @@ def revoke_with_lego(
         "--log.format", "json",
     ]  # fmt: skip
     result = _run(command, build_env({}), REVOKE_TIMEOUT_SECONDS)
-    if not result.ok and "urn:ietf:params:acme:error:alreadyRevoked" in result.stdout:
+    output = result.stdout + result.stderr
+    if not result.ok and "urn:ietf:params:acme:error:alreadyRevoked" in output:
         return LegoResult(0, result.stdout, result.stderr)
     return result
 

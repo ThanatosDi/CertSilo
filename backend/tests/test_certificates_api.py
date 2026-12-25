@@ -491,6 +491,42 @@ def test_revoke_then_issue_again(ctx, revoked):
     assert ctx.client.get("/api/certificates").json()[0]["status"] == "pending"
 
 
+def test_revoked_but_files_not_deleted(ctx, revoked, monkeypatch):
+    _, url = _issued(ctx, not_after=datetime(2030, 1, 1, tzinfo=UTC))
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+
+    def _fail(*_args):
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("certsilo.api.certificates.remove_certificate_files_everywhere", _fail)
+        response = ctx.client.post(f"{url}/revoke", json={})
+        assert response.status_code == 200
+        after = response.json()
+        assert after["status"] == "revoked" and after["not_after"]
+        assert "could not be deleted: Permission denied" in after["last_error"]
+        log = ctx.session.scalars(
+            select(AuditLog).where(AuditLog.action == "certificate.revoke")
+        ).one()
+        assert log.success
+        # lego would take the revoked certificate for the current one.
+        assert ctx.client.post(f"{url}/renew").status_code == 500
+        assert ctx.queued == []
+        assert ctx.client.get("/api/certificates").json()[0]["status"] == "revoked"
+
+    after = ctx.client.post(f"{url}/revoke", json={}).json()  # retry
+    assert (after["status"], after["not_after"], after["last_error"]) == ("revoked", None, None)
+    assert list(directory.iterdir()) == []
+
+
+def test_reissue_deletes_files_left_by_the_revocation(ctx):
+    _, url = _issued(ctx, status=CertificateStatus.REVOKED, last_error="files left")
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+    assert ctx.client.post(f"{url}/renew").status_code == 202
+    assert list(directory.iterdir()) == []
+    assert ctx.client.get("/api/certificates").json()[0]["last_error"] is None
+
+
 def test_failed_revocation_changes_nothing(ctx, revoked):
     _, url = _issued(ctx)
     directory = _write_files(ctx, ctx.body["acme_account_id"])

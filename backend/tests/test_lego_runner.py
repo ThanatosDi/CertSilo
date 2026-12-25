@@ -74,19 +74,20 @@ def test_timeout_keeps_the_output():
 
 
 @pytest.mark.parametrize(
-    ("code", "output", "ok"),
+    ("code", "stdout", "stderr", "ok"),
     [
-        (0, "", True),
-        (1, "urn:ietf:params:acme:error:alreadyRevoked :: Certificate already revoked", True),
-        (1, "urn:ietf:params:acme:error:unauthorized", False),
+        (0, "", "", True),
+        (1, "urn:ietf:params:acme:error:alreadyRevoked :: Certificate already revoked", "", True),
+        (1, "", "urn:ietf:params:acme:error:alreadyRevoked :: Certificate already revoked", True),
+        (1, "urn:ietf:params:acme:error:unauthorized", "", False),
     ],
 )
-def test_revoke(monkeypatch, code, output, ok):
+def test_revoke(monkeypatch, code, stdout, stderr, ok):
     commands = []
 
     def _fake(command, **_kwargs):
         commands.append(command)
-        return subprocess.CompletedProcess(command, code, output, "")
+        return subprocess.CompletedProcess(command, code, stdout, stderr)
 
     monkeypatch.setattr(subprocess, "run", _fake)
     result = revoke_with_lego(SETTINGS, "acc1", "a@example.com", "letsencrypt", "example.com", 4)

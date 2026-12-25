@@ -332,7 +332,8 @@ export interface paths {
          * Revoke Certificate
          * @description Revoke the current certificate at its CA and delete it and its private key.
          *
-         *     It is not renewed any more, until it is requested again with /renew.
+         *     It is not renewed any more, until it is requested again with /renew. If the files cannot be
+         *     deleted, ``last_error`` says so and ``not_after`` is kept; revoking again retries that.
          */
         post: operations["revoke_certificate_api_certificates__cert_id__revoke_post"];
         delete?: never;
