@@ -80,6 +80,17 @@ def test_value_stored_before_a_setting_existed(ctx):
     assert ctx.client.get(API).json() == expected
 
 
+def test_stored_value_no_longer_valid(ctx):
+    value = {"language": "en", "timezone": "Mars/Base", "time_format": "24h"}
+    ctx.session.add(SystemSetting(key="general", value=value))
+    ctx.session.commit()
+    expected = {"language": "en", "timezone": None, "time_format": "24h"}
+    assert ctx.client.get(API).json() == expected
+    corrected = {**expected, "timezone": "Asia/Taipei"}
+    assert ctx.client.put(API, json=corrected).json() == corrected
+    assert ctx.client.get(API).json() == corrected
+
+
 def test_first_value_stored_twice_at_the_same_time(ctx, monkeypatch):
     def _conflict():
         raise IntegrityError("insert", {}, Exception("duplicate key"))

@@ -4,20 +4,29 @@ Stored as one ``system_settings`` row. All times are stored in UTC; ``timezone``
 and ``time_format`` only change how they are shown.
 """
 
+import logging
 from datetime import tzinfo
+from functools import lru_cache
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, available_timezones
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from certsilo.models import SystemSetting
 
 KEY = "general"
 
+log = logging.getLogger(__name__)
+
+
+@lru_cache
+def _timezones() -> frozenset[str]:
+    return frozenset(available_timezones())  # reads the time zone directories
+
 
 def _known_timezone(name: str) -> str:
-    if name not in available_timezones():
+    if name not in _timezones():
         raise ValueError("unknown time zone")
     return name
 
@@ -35,8 +44,19 @@ class GeneralSettings(BaseModel):
 
 
 def load_general_settings(session: Session) -> GeneralSettings:
+    """Never fails on a stored value that is no longer valid, e.g. a removed time zone:
+    notifications must still be sent and the settings page must open to correct it."""
     row = session.get(SystemSetting, KEY)
-    return GeneralSettings.model_validate(row.value) if row else GeneralSettings()
+    if row is None:
+        return GeneralSettings()
+    try:
+        return GeneralSettings.model_validate(row.value)
+    except ValidationError as exc:
+        invalid = {error["loc"][0] for error in exc.errors()}
+        log.warning("invalid general settings, using the defaults: %s", sorted(invalid))
+        return GeneralSettings.model_validate(
+            {k: v for k, v in row.value.items() if k not in invalid}
+        )
 
 
 def store_general_settings(session: Session, value: GeneralSettings) -> None:
