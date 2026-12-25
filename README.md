@@ -76,7 +76,9 @@ cd frontend && pnpm build
   - 金鑰以 `CERTSILO_ENCRYPTION_KEY` 加密存在 DB；備用碼只存 SHA-256。每個驗證碼只接受一次，容許前後 30 秒的時間誤差，伺服器時間必須正確。
   - 停用或重新產生備用碼，需再次輸入密碼與驗證碼（或備用碼）。
   - 手機與備用碼都遺失時，由管理員執行 `certsilo user disable-2fa <username>`，會同時登出該帳號的全部 session。
-  - 密碼正確但驗證碼錯誤 5 次，該帳號 15 分鐘內不能再用驗證碼登入，不分 IP。
+  - 密碼正確但驗證碼錯誤 5 次，該帳號 15 分鐘內不能再用驗證碼或備用碼登入，不分 IP；期間內登入成功不會重置次數。
+  - 不是本人輸錯卻達到上限，表示密碼已外洩：由管理員執行 `certsilo user set-password <username>` 更換密碼，不必停用兩步驟驗證。先前的錯誤紀錄滿 15 分鐘後即可登入。
+  - 啟用、停用與重新產生備用碼時輸錯密碼或驗證碼，次數合併計算，同一帳號 15 分鐘內限 5 次，不分 IP。
 - **登入節流**：15 分鐘內，同一 IP 對同一帳號失敗 5 次，或同一 IP 累計失敗 20 次，即暫時拒絕（HTTP 429）。被拒絕的嘗試不計入次數，每個時段只記錄第一筆。變更密碼時輸錯目前密碼，同一 IP 對同一帳號也限制 5 次。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
 - **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
 - **Audit log**：登入 / 登出 / 變更密碼、兩步驟驗證的設定、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。

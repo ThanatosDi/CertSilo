@@ -516,6 +516,16 @@ def test_wrong_codes_are_limited_across_ips(client, user, db, clock):
     # Wrong passwords from other IPs still do not count (tested above for the login itself).
 
 
+def test_login_does_not_reset_the_wrong_code_count(client, user, db, clock):
+    """Otherwise each login of the user would give someone with the password more guesses."""
+    secret, _ = enable_2fa(client, clock)
+    _fail(db, count=SETTINGS.login_max_failures - 1, detail={"reason": auth.WRONG_CODE})
+    assert login_2fa(code_at(secret, clock.now)).status_code == 200
+    clock.now += 30
+    assert login_2fa("nope").status_code == 401
+    assert login_2fa(code_at(secret, clock.now)).status_code == 429
+
+
 @pytest.mark.parametrize("path", ["disable", "recovery-codes"])
 def test_two_factor_changes_need_both_factors(client, user, db, clock, path):
     secret, old = enable_2fa(client, clock)
