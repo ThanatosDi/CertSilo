@@ -41,7 +41,8 @@ class Settings(DatabaseSettings):
     # lego
     lego_bin: str = "lego"
     lego_path: Path = Path("/data/lego")
-    lego_timeout_seconds: int = 600
+    # Includes the random delay of up to 8 minutes before a renewal that is due.
+    lego_timeout_seconds: int = 1200
 
     # Proton Pass CLI. Not bundled: download the Linux build yourself and mount it into
     # the container at this absolute path.
