@@ -45,6 +45,9 @@ def hook():
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             received.append(json.loads(body))
+            out.started.set()
+            if out.wait:
+                out.wait.wait(10)
             self.send_response(out.status)
             self.end_headers()
 
@@ -54,7 +57,8 @@ def hook():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"json://127.0.0.1:{server.server_port}/secret-path"
-    out = SimpleNamespace(url=url, received=received, status=200)
+    out = SimpleNamespace(url=url, received=received, status=200, wait=None)
+    out.started = threading.Event()
     yield out
     server.shutdown()
     server.server_close()
@@ -120,6 +124,37 @@ def test_send(hook):
     notifications.send(hook.url, "title", "body", failure=True)
     [message] = hook.received
     assert (message["title"], message["message"], message["type"]) == ("title", "body", "failure")
+
+
+def test_send_at_the_same_time(hook):
+    """A slow service delays no other message, and errors are not mixed up."""
+    hook.status = 500
+    hook.wait = threading.Event()
+    errors = []
+
+    def _slow():
+        with pytest.raises(notifications.NotificationError) as exc:
+            notifications.send(hook.url, "slow", "body")
+        errors.append(str(exc.value))
+
+    thread = threading.Thread(target=_slow, daemon=True)
+    thread.start()
+    assert hook.started.wait(5)
+    with pytest.raises(notifications.NotificationError) as exc:
+        notifications.send("json://127.0.0.1:1/", "other", "body")
+    assert thread.is_alive()
+    hook.wait.set()
+    thread.join(5)
+    assert "500" in errors[0]
+    assert "500" not in str(exc.value)
+
+
+def test_send_timeout(hook, monkeypatch):
+    monkeypatch.setattr(notifications, "SEND_TIMEOUT_SECONDS", 1)
+    hook.wait = threading.Event()
+    with pytest.raises(notifications.NotificationError, match="no answer within 1 seconds"):
+        notifications.send(hook.url, "title", "body")
+    hook.wait.set()
 
 
 def test_send_failure_does_not_reveal_the_url(hook, caplog, capfd):
@@ -241,6 +276,15 @@ def test_channel_deleted_during_test_message(ctx, hook, monkeypatch):
     _delete_while_sending(ctx, monkeypatch, channel_id)
     response = ctx.client.post(f"{API}/test", json={"channel_id": channel_id})
     assert response.json()["ok"] is True
+
+
+def test_no_open_transaction_while_sending(ctx, hook, monkeypatch):
+    channel_id = _create(ctx, hook.url)["id"]
+    seen = []
+    monkeypatch.setattr(notifications, "send", lambda *_: seen.append(ctx.session.in_transaction()))
+    ctx.client.post(f"{API}/test", json={"channel_id": channel_id})
+    ctx.client.post(f"{API}/test", json={"channel_id": channel_id, "url": hook.url})
+    assert seen == [False, False]
 
 
 def test_test_message(ctx, hook):

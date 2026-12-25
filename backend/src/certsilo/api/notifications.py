@@ -107,6 +107,7 @@ def test_channel(
             ) from exc
         service = channel.service
 
+    session.commit()  # no open transaction while waiting for the service
     error = None
     try:
         notifications.send(url, "[CertSilo] 測試通知", "收到這則訊息代表通知設定正確。")

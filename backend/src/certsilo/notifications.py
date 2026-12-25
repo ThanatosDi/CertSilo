@@ -7,7 +7,6 @@ credentials, so it is stored encrypted and never returned by the API or written 
 import base64
 import logging
 import re
-import threading
 from enum import StrEnum
 from urllib.parse import quote, unquote
 
@@ -30,9 +29,6 @@ apprise.NotificationManager().disable("syslog")
 _apprise_log = logging.getLogger("apprise")
 _apprise_log.addHandler(logging.NullHandler())
 _apprise_log.propagate = False
-
-# LogCapture attaches to a process-wide logger: one at a time, so errors are not mixed up.
-_lock = threading.Lock()
 
 
 class Event(StrEnum):
@@ -90,14 +86,13 @@ def send(url: str, title: str, body: str, *, failure: bool = False) -> None:
     kind = apprise.NotifyType.FAILURE if failure else apprise.NotifyType.INFO
     client = apprise.Apprise()
     client.add(_instance(url))
-    with (
-        _lock,
-        apprise.LogCapture(level=apprise.logging.WARNING, fmt="%(message)s") as captured,
-    ):
-        ok = client.notify(title=title, body=body, notify_type=kind)
-        lines = captured.getvalue().split("\n")
-    if not ok:
-        reason = "; ".join(line for line in lines if line.strip()) or "no reason given"
+    result = client.notify(title=title, body=body, notify_type=kind)
+    if not result:
+        # The logs of this call only; several messages can be sent at the same time.
+        lines = [entry.message.strip() for entry in result.logs()]
+        if any(service.status == apprise.AppriseResultStatus.TIMEOUT for service in result):
+            lines.append(f"no answer within {SEND_TIMEOUT_SECONDS} seconds")
+        reason = "; ".join(line for line in lines if line) or "no reason given"
         raise NotificationError(_redact(reason, url)[:MAX_ERROR_LENGTH])
 
 
