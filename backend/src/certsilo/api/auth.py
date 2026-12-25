@@ -57,6 +57,9 @@ def login(
     if user.two_factor_enabled:
         if not body.code:  # not a failed attempt
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, CODE_REQUIRED)
+        # Until the commit: simultaneous guesses would otherwise all be checked before the
+        # first failure is counted.
+        session.refresh(user, with_for_update=True)
         if auth.login_code_throttled(session, user, auditor, settings):
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, THROTTLED_LOGIN)
         method = two_factor.use_code(session, user, cipher, body.code)

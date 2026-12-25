@@ -426,6 +426,44 @@ def test_two_factor_setup(client, user, db, clock):
     assert secret not in dumped and codes["recovery_codes"][0] not in dumped
 
 
+def test_restarting_the_setup_replaces_the_secret(client, user, clock):
+    login(client)
+    body = {"current_password": PASSWORD}
+    old, new = (
+        client.post("/api/auth/two-factor/setup", json=body).json()["secret"] for _ in range(2)
+    )
+    url = "/api/auth/two-factor/enable"
+    assert client.post(url, json={"code": code_at(old, clock.now)}).status_code == 400
+    assert client.post(url, json={"code": code_at(new, clock.now)}).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["disable", "recovery-codes"])
+def test_two_factor_changes_accept_a_recovery_code(client, user, clock, path):
+    _, codes = enable_2fa(client, clock)
+    body = {"current_password": PASSWORD, "code": codes[0]}
+    assert client.post(f"/api/auth/two-factor/{path}", json=body).is_success
+
+
+def test_login_locks_the_user_before_counting_wrong_codes(client, user, clock, monkeypatch):
+    """SQLite ignores FOR UPDATE, so only the order is checked here."""
+    enable_2fa(client, clock)
+    steps = []
+    refresh, throttled = Session.refresh, auth.login_code_throttled
+
+    def _refresh(self, instance, *args, **kwargs):
+        steps.append(("lock", kwargs.get("with_for_update")))
+        return refresh(self, instance, *args, **kwargs)
+
+    def _throttled(*args):
+        steps.append("count")
+        return throttled(*args)
+
+    monkeypatch.setattr(Session, "refresh", _refresh)
+    monkeypatch.setattr(auth, "login_code_throttled", _throttled)
+    assert login_2fa("123").status_code == 401
+    assert steps == [("lock", True), "count"]
+
+
 def test_login_with_code(client, user, db, clock, monkeypatch):
     monkeypatch.setattr(SETTINGS, "login_max_failures", 10)
     secret, _ = enable_2fa(client, clock)
