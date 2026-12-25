@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import {
+  CircleUserRoundIcon,
   GlobeIcon,
-  LockKeyholeIcon,
   LogOutIcon,
   SettingsIcon,
   ShieldCheckIcon,
   UserRoundKeyIcon,
 } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 import { t } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 
@@ -24,7 +23,6 @@ const nav = computed(() => [
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const passwordOpen = ref(false)
 
 async function logout() {
   await auth.logout()
@@ -54,14 +52,14 @@ async function logout() {
         <div class="truncate px-2 pb-1 text-xs text-muted-foreground">
           {{ t('nav.signedInAs') }}<span class="font-medium text-foreground">{{ auth.user.username }}</span>
         </div>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          @click="passwordOpen = true"
+        <RouterLink
+          to="/account"
+          class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          active-class="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
         >
-          <LockKeyholeIcon class="size-4" />
-          {{ t('nav.changePassword') }}
-        </button>
+          <CircleUserRoundIcon class="size-4" />
+          {{ t('nav.account') }}
+        </RouterLink>
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
@@ -75,6 +73,5 @@ async function logout() {
     <main class="flex-1 p-8">
       <RouterView />
     </main>
-    <ChangePasswordDialog v-model:open="passwordOpen" />
   </div>
 </template>

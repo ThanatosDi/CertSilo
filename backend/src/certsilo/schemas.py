@@ -1,4 +1,7 @@
-"""API schemas. Responses never include secret values or ciphertext."""
+"""API schemas. Responses never include secret values or ciphertext.
+
+Except a new two-factor secret and new recovery codes, shown to their user once.
+"""
 
 import re
 import uuid
@@ -299,6 +302,8 @@ class CertificateOut(ORM):
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=1024)
+    code: str | None = Field(default=None, max_length=64)
+    """TOTP or recovery code, if the user has two-factor authentication."""
 
 
 class UserOut(ORM):
@@ -310,6 +315,35 @@ class UserOut(ORM):
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=1024)
     new_password: str = Field(min_length=12, max_length=1024)
+
+
+class PasswordConfirmation(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+
+
+class TwoFactorCode(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class TwoFactorConfirmation(PasswordConfirmation, TwoFactorCode):
+    pass
+
+
+class TwoFactorOut(BaseModel):
+    enabled: bool
+    enabled_at: datetime | None
+    recovery_codes_left: int
+
+
+class TwoFactorSetupOut(BaseModel):
+    secret: str
+    """Base32, for typing it into the authenticator app."""
+    uri: str
+    """``otpauth://`` URI for the QR code; contains the secret."""
+
+
+class RecoveryCodesOut(BaseModel):
+    recovery_codes: list[str]
 
 
 # --- Audit log -------------------------------------------------------------------

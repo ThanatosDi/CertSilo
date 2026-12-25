@@ -1,4 +1,4 @@
-"""Admin CLI: ``certsilo user create|set-password|disable|enable|list``.
+"""Admin CLI: ``certsilo user create|set-password|disable-2fa|disable|enable|list``.
 
 In Docker: ``docker compose exec certsilo certsilo user create admin``.
 Passwords are read from a TTY prompt, or from stdin with ``--password-stdin``;
@@ -13,7 +13,7 @@ import sys
 
 from sqlalchemy import select
 
-from certsilo import auth
+from certsilo import auth, two_factor
 from certsilo.audit import CLI, Auditor
 from certsilo.config import get_settings
 from certsilo.db import SessionLocal
@@ -71,6 +71,26 @@ def cmd_set_password(args: argparse.Namespace) -> None:
         print(f"password updated for {user.username!r}; all of its sessions were signed out")
 
 
+def cmd_disable_2fa(args: argparse.Namespace) -> None:
+    with SessionLocal() as session:
+        user = _get_user(session, args.username)
+        if not user.two_factor_enabled:
+            raise SystemExit(f"error: {user.username!r} does not use two-factor authentication")
+        two_factor.disable(session, user)
+        auth.revoke_user_sessions(session, user)
+        Auditor(session=session, actor_name=CLI).record(
+            "user.disable_2fa",
+            target_type="user",
+            target_id=user.id,
+            detail={"username": user.username},
+        )
+        session.commit()
+        print(
+            f"two-factor authentication disabled for {user.username!r}; "
+            "all of its sessions were signed out"
+        )
+
+
 def _set_active(args: argparse.Namespace, active: bool) -> None:
     with SessionLocal() as session:
         user = _get_user(session, args.username)
@@ -92,7 +112,8 @@ def cmd_list(_args: argparse.Namespace) -> None:
         for user in session.scalars(select(User).order_by(User.username)):
             state = "active" if user.is_active else "disabled"
             last = user.last_login_at.isoformat() if user.last_login_at else "never"
-            print(f"{user.username}\t{state}\tlast login: {last}")
+            tfa = "on" if user.two_factor_enabled else "off"
+            print(f"{user.username}\t{state}\t2fa: {tfa}\tlast login: {last}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("username")
         p.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
         p.set_defaults(func=func)
+
+    p = user.add_parser(
+        "disable-2fa", help="turn off two-factor authentication, e.g. for a lost phone"
+    )
+    p.add_argument("username")
+    p.set_defaults(func=cmd_disable_2fa)
 
     p = user.add_parser("disable", help="disable a user and sign it out")
     p.add_argument("username")

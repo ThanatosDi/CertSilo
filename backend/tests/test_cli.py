@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from certsilo import auth, cli
+from certsilo import auth, cli, two_factor
 from certsilo.models import AuditLog, Base, User, UserSession
 
 
@@ -70,3 +70,22 @@ def test_disable_signs_out(db, monkeypatch):
     with db() as s:
         assert s.scalar(select(User.is_active)) is False
         assert s.scalar(select(UserSession.id)) is None
+
+
+def test_disable_2fa(db, monkeypatch):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with pytest.raises(SystemExit, match="does not use"):
+        run(monkeypatch, "user", "disable-2fa", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        user.totp_secret_ciphertext = "x"
+        two_factor.enable(s, user)
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "disable-2fa", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        assert not user.two_factor_enabled and user.totp_secret_ciphertext is None
+        assert two_factor.recovery_codes_left(s, user) == 0
+        assert s.scalar(select(UserSession.id)) is None
+        assert s.scalars(select(AuditLog.action)).all()[-1] == "user.disable_2fa"
