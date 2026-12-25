@@ -93,11 +93,26 @@ def test_bad_token_reports_known_cause(fake_cli):
     assert [p.name for p in fake_cli.home.iterdir()] == [".lock"]
 
 
-def test_unknown_stderr_is_not_echoed_and_session_still_closed(fake_cli):
+def test_unknown_login_failure_is_logged_without_the_token(fake_cli, monkeypatch, caplog):
+    secret, key = PAT.split("::")
+    failing = SimpleNamespace(
+        returncode=1, stdout="", stderr=f"HTTP 429 for {PAT}, {secret} and {key}"
+    )
+    monkeypatch.setattr(proton_pass.subprocess, "run", lambda *_, **__: failing)
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(SecretBackendError) as exc:
+        backend.health_check()
+    assert str(exc.value) == "pass-cli login failed: exit code 1 (see the container log)"
+    assert "HTTP 429 for <hidden>, <hidden> and <hidden>" in caplog.text
+    assert secret not in caplog.text
+    assert key not in caplog.text
+
+
+def test_unknown_stderr_is_not_echoed_and_session_still_closed(fake_cli, caplog):
     backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
     with pytest.raises(SecretResolveError) as exc:
         backend.resolve_many({"A": "pass://v/i/missing"})
-    assert "secret-name" not in str(exc.value)
+    assert "secret-name" not in str(exc.value) + caplog.text
     assert [c[0] for c in _calls(fake_cli.log)] == ["login", "item", "logout"]
 
 

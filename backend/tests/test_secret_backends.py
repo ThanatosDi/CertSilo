@@ -1,6 +1,9 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 
-from certsilo.secrets.base import InvalidSecretRef
+from certsilo.secrets.base import InvalidSecretRef, SecretBackendError
 from certsilo.secrets.registry import all_backend_classes, get_backend_class
 
 PAT = "pst_" + "a" * 64 + "::" + "S2V5LWtleQ"
@@ -51,3 +54,46 @@ def test_validate_ref(type_):
     for ref in bad:
         with pytest.raises(InvalidSecretRef):
             backend.validate_ref(ref)
+
+
+def _gcp(key: str):
+    return get_backend_class("gcp_secret_manager").from_dict({"service_account_json": key})
+
+
+def test_gcp_failures_are_logged_without_the_key(monkeypatch, caplog):
+    pytest.importorskip("google.cloud.secretmanager")
+    ref = "projects/p/secrets/s/versions/1"
+    key = json.dumps({"private_key": "BEGIN\nSECRETLINE\nEND"})
+    with pytest.raises(SecretBackendError, match=r"MalformedError \(see the container log\)$"):
+        _gcp(key).resolve(ref)
+    assert "missing fields" in caplog.text
+
+    def access(name):
+        raise PermissionError(f"403 denied for {name}, key SECRETLINE")
+
+    backend = _gcp(key)
+    client = SimpleNamespace(access_secret_version=access)
+    monkeypatch.setattr(backend, "_client", lambda: client)
+    with pytest.raises(SecretBackendError) as exc:
+        backend.resolve(ref)
+    assert "403" not in str(exc.value)
+    assert f"403 denied for {ref}, key <hidden>" in caplog.text
+    assert "SECRETLINE" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("key", "message"), [("{", "not valid JSON"), ("[]", "not a JSON object"), ("1", "not a JSON")]
+)
+def test_gcp_key_must_be_a_json_object(key, message):
+    pytest.importorskip("google.cloud.secretmanager")
+    with pytest.raises(SecretBackendError, match=message):
+        _gcp(key).health_check()
+
+
+def test_gcp_binary_value_is_not_repeated(monkeypatch):
+    payload = SimpleNamespace(payload=SimpleNamespace(data=b"\xffvalue"))
+    backend = _gcp("{}")
+    client = SimpleNamespace(access_secret_version=lambda name: payload)
+    monkeypatch.setattr(backend, "_client", lambda: client)
+    with pytest.raises(SecretBackendError, match="is not UTF-8 text"):
+        backend.resolve("projects/p/secrets/s/versions/1")

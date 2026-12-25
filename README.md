@@ -147,6 +147,8 @@ CERTSILO_ENCRYPTION_KEY（任意字串，≥16 字元，未設定則拒絕啟動
 | 1Password | `op://vault/item/field` | Service account token |
 | Bitwarden Secrets Manager | secret UUID | Machine account access token |
 
+新增 DNS Provider 時會讀取一次每個 ref，確認可用；編輯時只讀取有變更的 ref。
+
 DNS Provider 只接受 `lego dnshelp` 列出的 provider 與環境變數；不支援 `exec`、`manual` 與 `*_FILE` 變數（API 與 worker 都會檢查）。使用 Fernet 時，變更 endpoint、region 等可能改變連線目標的欄位，需重新輸入其他已儲存的認證。
 
 外部 backend 一律 read-only：key 由使用者自行存入 vault，CertSilo 只存 ref。
@@ -160,6 +162,8 @@ Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session�
 3. 若容器內路徑不是 `/usr/local/bin/pass-cli`，在 `.env` 設定 `CERTSILO_PROTON_PASS_BIN`（必須是絕對路徑）
 
 未 mount 時 Web UI 會將 Proton Pass 標示為「未安裝」。
+
+錯誤訊息顯示「see the container log」時（Proton Pass 登入失敗、Google Cloud 拒絕存取等），詳細原因在 `certsilo` container 的 log，連線認證已遮蔽。
 
 新增 provider：在 `backend/src/certsilo/secrets/providers/` 新增模組，繼承 `ExternalSecretBackend`、加上 `@register`，使用 SDK 時設定 `distribution`（PyPI 套件名，系統總覽會顯示版本），並在該資料夾的 `__init__.py` import。
 

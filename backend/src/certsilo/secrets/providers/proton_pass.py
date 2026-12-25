@@ -14,7 +14,8 @@ session cycle, the same model Dockhand uses:
   with a file lock (per container).
 - ``item view pass://vault/item/field`` prints the bare value plus a newline.
 - pass-cli stderr may contain item names or values, so only known causes are
-  repeated in error messages.
+  repeated in error messages. Other login failures are logged without the PAT:
+  no item has been read at that point.
 
 Docs: https://protonpass.github.io/pass-cli/commands/personal-access-token
       https://protonpass.github.io/pass-cli/commands/contents/secret-references
@@ -34,11 +35,13 @@ from pydantic import BaseModel, SecretStr, field_validator
 
 from certsilo.config import get_settings
 from certsilo.secrets.base import (
+    SEE_LOG,
     BackendUnavailable,
     ExternalSecretBackend,
     InvalidSecretRef,
     SecretBackendError,
     SecretResolveError,
+    log_failure,
 )
 from certsilo.secrets.registry import register
 
@@ -138,7 +141,14 @@ class ProtonPassBackend(ExternalSecretBackend):
         except subprocess.TimeoutExpired as exc:
             raise SecretBackendError(f"pass-cli {args[0]} timed out after {timeout}s") from exc
         if proc.returncode != 0:
-            reason = _failure_reason(proc.stderr) or f"exit code {proc.returncode}"
+            reason = _failure_reason(proc.stderr)
+            if reason is None:
+                reason = f"exit code {proc.returncode}"
+                if with_token:
+                    token = self.credentials.personal_access_token.get_secret_value()
+                    what = f"pass-cli {args[0]} failed, exit code {proc.returncode}"
+                    log_failure(what, proc.stderr, [token, *token.split("::")])
+                    reason += f" {SEE_LOG}"
             raise SecretBackendError(f"pass-cli {args[0]} failed: {reason}")
         return proc.stdout
 
