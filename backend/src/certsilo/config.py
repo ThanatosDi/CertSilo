@@ -1,7 +1,9 @@
 """Application settings loaded from environment variables (prefix ``CERTSILO_``)."""
 
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +28,9 @@ class Settings(DatabaseSettings):
     session_ttl_hours: int = 12
     # Keep True in production (HTTPS). Set False only for plain-HTTP access other than localhost.
     cookie_secure: bool = True
+    # Where users open CertSilo, e.g. https://certsilo.example.com. Needed for passkeys, which
+    # are bound to its host name: after changing that, users have to add them again.
+    public_url: str | None = None
     # Login throttling: max failed logins within the window, per username + IP and per IP.
     # The first and the last value also limit wrong current passwords in "change password".
     login_max_failures: int = 5
@@ -56,6 +61,32 @@ class Settings(DatabaseSettings):
     # Renewal scan (Celery Beat)
     renew_scan_hour: int = 3
     renew_before_days: int = 30
+
+    @field_validator("public_url")
+    @classmethod
+    def _origin(cls, v: str | None) -> str | None:
+        """Normalised to what browsers send as the origin."""
+        if not v or not v.strip():
+            return None
+        url = urlsplit(v.strip())
+        host = (url.hostname or "").encode("idna").decode()
+        if url.path not in ("", "/") or url.query or url.fragment or "@" in url.netloc:
+            raise ValueError(
+                "must be only scheme, host and port, e.g. https://certsilo.example.com"
+            )
+        if url.scheme != "https" and not (url.scheme == "http" and host == "localhost"):
+            raise ValueError("must start with https:// (http:// only for localhost)")
+        try:
+            ip_address(host)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("must have a host name: passkeys do not work with IP addresses")
+        if not host:
+            raise ValueError("must have a host name")
+        default_port = 443 if url.scheme == "https" else 80
+        port = f":{url.port}" if url.port not in (None, default_port) else ""
+        return f"{url.scheme}://{host}{port}"
 
     @field_validator("proton_pass_bin")
     @classmethod

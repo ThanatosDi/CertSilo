@@ -56,6 +56,7 @@ services:
       CERTSILO_REDIS_URL: redis://redis:6379/0
       # Plain HTTP in development (http://<host>:8080); keep true in production.
       CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-false}
+      CERTSILO_PUBLIC_URL: ${CERTSILO_PUBLIC_URL:-http://localhost:8080}
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" ]
       interval: 10s

@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, status
 
 from certsilo import auth, two_factor
+from certsilo.api import confirm
 from certsilo.api.deps import (
     AuditDep,
     CipherDep,
@@ -24,12 +25,10 @@ from certsilo.schemas import (
 
 router = APIRouter(prefix="/auth/two-factor", tags=["auth"])
 
-WRONG_CODE = "the code is incorrect or was already used"
-
 
 def _lock(session: SessionDep, user: User, *, enabled: bool) -> None:
     """Until the commit, so that simultaneous requests do not mix their secrets or codes."""
-    session.refresh(user, with_for_update=True)
+    confirm.lock(session, user)
     if user.two_factor_enabled != enabled:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -37,29 +36,6 @@ def _lock(session: SessionDep, user: User, *, enabled: bool) -> None:
             if enabled
             else "two-factor authentication is already enabled",
         )
-
-
-def _check_throttle(session: SessionDep, user: User, audit: Auditor, settings, action: str) -> None:
-    if auth.two_factor_throttled(session, user, audit, settings, action):
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "too many failed attempts, try again later"
-        )
-
-
-def _fail(session: SessionDep, user: User, audit: Auditor, action: str, reason: str, message: str):
-    audit.record(
-        action, target_type="user", target_id=user.id, success=False, detail={"reason": reason}
-    )
-    session.commit()
-    raise HTTPException(status.HTTP_400_BAD_REQUEST, message)
-
-
-def _check_password(
-    session: SessionDep, user: User, audit: Auditor, action: str, password: str
-) -> None:
-    if not auth.verify_password(user, password):
-        reason = "wrong current password"
-        _fail(session, user, audit, action, reason, "current password is incorrect")
 
 
 @router.get("", response_model=TwoFactorOut)
@@ -82,8 +58,8 @@ def set_up(
 ):
     """Create a secret for the authenticator app. Not in effect until /enable."""
     _lock(session, user, enabled=False)
-    _check_throttle(session, user, audit, settings, auth.TWO_FACTOR_SETUP)
-    _check_password(session, user, audit, auth.TWO_FACTOR_SETUP, body.current_password)
+    confirm.check_throttle(session, user, audit, settings, auth.TWO_FACTOR_SETUP)
+    confirm.check_password(session, user, audit, auth.TWO_FACTOR_SETUP, body.current_password)
     secret, uri = two_factor.begin_setup(user, cipher)
     audit.record(auth.TWO_FACTOR_SETUP, target_type="user", target_id=user.id)
     session.commit()
@@ -104,9 +80,10 @@ def enable(
     _lock(session, user, enabled=False)
     if user.totp_secret_ciphertext is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "start the setup first")
-    _check_throttle(session, user, audit, settings, auth.TWO_FACTOR_ENABLE)
+    confirm.check_throttle(session, user, audit, settings, auth.TWO_FACTOR_ENABLE)
     if not two_factor.use_totp(session, user, cipher, body.code):
-        _fail(session, user, audit, auth.TWO_FACTOR_ENABLE, auth.WRONG_CODE, WRONG_CODE)
+        action = auth.TWO_FACTOR_ENABLE
+        confirm.fail(session, user, audit, action, auth.WRONG_CODE, confirm.WRONG_CODE)
     codes = two_factor.enable(session, user)
     # They were started without a second factor.
     auth.revoke_user_sessions(session, user, keep_token=token)
@@ -126,10 +103,9 @@ def _confirm(
 ) -> None:
     """Both factors again: an open session alone must not weaken the protection."""
     _lock(session, user, enabled=True)
-    _check_throttle(session, user, audit, settings, action)
-    _check_password(session, user, audit, action, body.current_password)
-    if two_factor.use_code(session, user, cipher, body.code) is None:
-        _fail(session, user, audit, action, auth.WRONG_CODE, WRONG_CODE)
+    confirm.check_throttle(session, user, audit, settings, action)
+    confirm.check_password(session, user, audit, action, body.current_password)
+    confirm.check_code(session, user, cipher, audit, action, body.code)
 
 
 @router.post("/disable", status_code=status.HTTP_204_NO_CONTENT)
