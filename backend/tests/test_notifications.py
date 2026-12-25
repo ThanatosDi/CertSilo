@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import threading
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -138,6 +139,30 @@ def test_invalid_url_is_not_repeated(url, capfd):
     assert "secret-token" not in str(exc.value) + "".join(capfd.readouterr())
 
 
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("json://me:p%40ss%2Fword@host/", "login p@ss/word failed"),
+        ("json://me:p@ss-word@host/", "login p%40ss-word failed"),
+        ("json://host/a b+c-token", "GET /a%20b%2Bc-token"),
+        ("json://host/SecretToken", "GET /secrettoken"),
+        ("tgram://123:abc/9876", "chat 9876 not found"),
+    ],
+)
+def test_redact(url, message):
+    redacted = notifications._redact(message, url)
+    assert "***" in redacted
+    for secret in ("p@ss", "p%40ss", "b%2Bc-token", "secrettoken", "9876"):
+        assert secret not in redacted
+
+
+def test_redact_basic_auth_and_ordinary_text():
+    value = base64.b64encode(b"me:p@ss").decode()
+    url = "json://me:p%40ss@host/abc"
+    assert notifications._redact(f"Basic {value}", url) == "Basic ***"
+    assert notifications._redact("abcdef, error=500", url) == "abcdef, error=500"
+
+
 def test_local_files_cannot_be_read(tmp_path):
     file = tmp_path / "account.json"
     file.write_text('{"content": "private"}')
@@ -188,6 +213,36 @@ def test_create_rejects_invalid_input(ctx, hook, changes):
     assert "garbage-token" not in response.text
 
 
+def test_name_taken_by_a_simultaneous_request(ctx, hook, monkeypatch):
+    _create(ctx, hook.url, "first")
+    other = _create(ctx, hook.url, "other")["id"]
+    monkeypatch.setattr("certsilo.api.notifications._check_name", lambda *_: None)
+    body = {"name": "first", "url": hook.url, "events": [FAILED]}
+    assert ctx.client.post(API, json=body).status_code == 409
+    changes = {"name": "first", "url": hook.url}
+    assert ctx.client.patch(f"{API}/{other}", json=changes).status_code == 409
+    assert [c["name"] for c in ctx.client.get(API).json()] == ["first", "other"]
+
+
+def _delete_while_sending(ctx, monkeypatch, channel_id):
+    def _send(*_args, **_kwargs):
+        with ctx.factory() as session:
+            session.execute(
+                delete(NotificationChannel).where(NotificationChannel.id == uuid.UUID(channel_id))
+            )
+            session.commit()
+
+    monkeypatch.setattr(notifications, "send", _send)
+    monkeypatch.setattr(tasks, "send", _send)
+
+
+def test_channel_deleted_during_test_message(ctx, hook, monkeypatch):
+    channel_id = _create(ctx, hook.url)["id"]
+    _delete_while_sending(ctx, monkeypatch, channel_id)
+    response = ctx.client.post(f"{API}/test", json={"channel_id": channel_id})
+    assert response.json()["ok"] is True
+
+
 def test_test_message(ctx, hook):
     # Not stored yet.
     response = ctx.client.post(f"{API}/test", json={"url": hook.url})
@@ -213,11 +268,10 @@ def test_test_message(ctx, hook):
 
 def test_send_notification(ctx, hook):
     channel_id = _create(ctx, hook.url)["id"]
-    args = (channel_id, str(ctx.cert_id), FAILED)
+    args = (channel_id, FAILED, "title", "body")
     assert tasks.send_notification(*args) == "ok"
     [message] = hook.received
-    assert "失敗" in message["title"] and "example.com" in message["title"]
-    assert "no such zone" in message["message"] and "2027-01-02" in message["message"]
+    assert (message["title"], message["message"], message["type"]) == ("title", "body", "failure")
     assert _channel(ctx, channel_id).last_status == "ok"
 
     hook.status = 500
@@ -229,8 +283,14 @@ def test_send_notification(ctx, hook):
     sent = len(hook.received)
     ctx.client.patch(f"{API}/{channel_id}", json={"enabled": False})
     assert tasks.send_notification(*args) == "skipped"
-    assert tasks.send_notification(channel_id, str(uuid.uuid4()), FAILED) == "skipped"
+    assert tasks.send_notification(str(uuid.uuid4()), *args[1:]) == "skipped"
     assert len(hook.received) == sent
+
+
+def test_channel_deleted_while_sending(ctx, hook, monkeypatch):
+    channel_id = _create(ctx, hook.url)["id"]
+    _delete_while_sending(ctx, monkeypatch, channel_id)
+    assert tasks.send_notification(channel_id, FAILED, "title", "body") == "ok"
 
 
 @pytest.fixture
@@ -241,12 +301,13 @@ def issue(ctx, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "_dns_env", lambda *_: {})
     queued = []
     monkeypatch.setattr(tasks.send_notification, "delay", lambda *args: queued.append(args))
+    ctx.queued = queued
 
     def _issue(result, not_after=None):
         queued.clear()
         monkeypatch.setattr(tasks, "run_lego", lambda *_: result)
         monkeypatch.setattr(tasks, "read_not_after", lambda _: not_after)
-        return tasks.obtain_certificate(str(ctx.cert_id)), [(c, e) for c, _, e in queued]
+        return tasks.obtain_certificate(str(ctx.cert_id)), [args[:2] for args in queued]
 
     return _issue
 
@@ -259,6 +320,10 @@ def test_issuance_notifies_subscribed_channels(ctx, hook, issue):
     status, queued = issue(LegoResult(1, "", "boom"))
     assert status == "failed"
     assert sorted(queued) == sorted([(failed, FAILED), (both, FAILED)])
+    # The message is fixed when queued, whatever happens to the certificate before a retry.
+    _, _, title, body = ctx.queued[0]
+    assert "失敗" in title and "example.com" in title
+    assert "boom" in body and "2027-01-02" in body
 
     renewed = datetime(2027, 4, 1)
     assert issue(LegoResult(0, "", ""), renewed) == ("ok", [(both, ISSUED)])
@@ -267,10 +332,14 @@ def test_issuance_notifies_subscribed_channels(ctx, hook, issue):
 
 
 def test_queue_failure_does_not_affect_issuance(ctx, hook, issue, monkeypatch):
-    _create(ctx, hook.url)
+    _create(ctx, hook.url, "a")
+    _create(ctx, hook.url, "b")
+    tried = []
 
-    def _down(*_args):
+    def _down(channel_id, *_args):
+        tried.append(channel_id)
         raise ConnectionError("redis is down")
 
     monkeypatch.setattr(tasks.send_notification, "delay", _down)
     assert issue(LegoResult(1, "", "boom"))[0] == "failed"
+    assert len(set(tried)) == 2  # one failure does not stop the others

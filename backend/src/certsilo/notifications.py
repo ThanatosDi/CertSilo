@@ -4,10 +4,12 @@ A channel is one Apprise URL, e.g. ``discord://<id>/<token>``. The URL contains 
 credentials, so it is stored encrypted and never returned by the API or written to logs.
 """
 
+import base64
 import logging
 import re
 import threading
 from enum import StrEnum
+from urllib.parse import quote, unquote
 
 import apprise
 
@@ -66,10 +68,21 @@ def service_name(url: str) -> str:
 
 
 def _redact(message: str, url: str) -> str:
-    parts = {url, *re.split(r"[/:@?&=#,]+", url.partition("://")[2])}
+    """Mask every part of the URL, also percent-encoded, decoded or as a Basic auth value."""
+    rest = url.partition("://")[2]
+    parts = {url, *re.split(r"[/:@?&=#,]+", rest)}
+    parts |= {unquote(part) for part in parts}
+    parts |= {quote(part, safe="") for part in parts}
+    if "@" in rest:
+        userinfo = unquote(rest.rpartition("@")[0])
+        parts.add(base64.b64encode(userinfo.encode()).decode())
     for part in sorted(parts, key=len, reverse=True):
-        if len(part) >= 6:
-            message = message.replace(part, "***")
+        if len(part) < 3:
+            continue
+        pattern = re.escape(part)
+        if len(part) < 6:  # whole words only, or ordinary text would be masked too
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+        message = re.sub(pattern, "***", message, flags=re.IGNORECASE)
     return message
 
 

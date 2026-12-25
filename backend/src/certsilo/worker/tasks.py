@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 
 from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
@@ -64,14 +64,27 @@ def _audit_issue(session, cert: Certificate, force: bool, error: str | None = No
 def _notify(session, event: Event, cert_id: uuid.UUID) -> None:
     """Queue one task per channel. Call after commit; must not affect the issuance result."""
     try:
+        cert = session.get(Certificate, cert_id)
+        if cert is None:  # deleted meanwhile
+            return
+        # Written now: the certificate may have changed by the time of a retry.
+        title, body = certificate_message(event, cert)
         channels = session.scalars(
             select(NotificationChannel).where(NotificationChannel.enabled.is_(True))
         ).all()
-        for channel in channels:
-            if event in channel.events:
-                send_notification.delay(str(channel.id), str(cert_id), event.value)
+        channel_ids = [str(channel.id) for channel in channels if event in channel.events]
     except Exception:
-        log.exception("could not queue notifications for certificate %s", cert_id)
+        log.exception("could not prepare notifications for certificate %s", cert_id)
+        return
+    for channel_id in channel_ids:
+        try:
+            send_notification.delay(channel_id, event.value, title, body)
+        except Exception:
+            log.exception(
+                "could not queue the notification for certificate %s, channel %s",
+                cert_id,
+                channel_id,
+            )
 
 
 def _exists(session, cert_id: uuid.UUID) -> bool:
@@ -232,13 +245,11 @@ def dry_run_certificate(certificate_id: str) -> str:
 @celery_app.task(
     name="certsilo.worker.tasks.send_notification", bind=True, max_retries=NOTIFY_MAX_RETRIES
 )
-def send_notification(self, channel_id: str, certificate_id: str, event: str) -> str:
+def send_notification(self, channel_id: str, event: str, title: str, body: str) -> str:
     with SessionLocal() as session:
         channel = session.get(NotificationChannel, uuid.UUID(channel_id))
-        cert = session.get(Certificate, uuid.UUID(certificate_id))
-        if channel is None or not channel.enabled or cert is None:  # changed while queued
+        if channel is None or not channel.enabled:  # changed while queued
             return "skipped"
-        title, body = certificate_message(Event(event), cert)
         error, temporary = None, False
         try:
             url = decrypt_url(get_cipher(), channel)
@@ -249,12 +260,15 @@ def send_notification(self, channel_id: str, certificate_id: str, event: str) ->
         except (InvalidNotificationUrl, DecryptionError) as exc:
             error = str(exc)
 
-        if session.scalar(
-            select(NotificationChannel.id).where(NotificationChannel.id == channel.id)
-        ):
-            channel.last_status = f"error: {error}" if error else "ok"
-            channel.last_sent_at = datetime.now(UTC)
-            session.commit()
+        # Not through the object: the channel may have been deleted while sending.
+        session.execute(
+            update(NotificationChannel)
+            .where(NotificationChannel.id == uuid.UUID(channel_id))
+            .values(
+                last_status=f"error: {error}" if error else "ok", last_sent_at=datetime.now(UTC)
+            )
+        )
+        session.commit()
     if error is None:
         return "ok"
     log.warning("notification channel %s failed: %s", channel_id, error)

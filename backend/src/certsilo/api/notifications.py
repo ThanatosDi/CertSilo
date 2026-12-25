@@ -2,7 +2,8 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from certsilo import notifications
 from certsilo.api.deps import AuditDep, CipherDep, SessionDep
@@ -31,9 +32,22 @@ def _check_name(session, name: str, own_id: uuid.UUID | None = None) -> None:
         select(NotificationChannel.id).where(NotificationChannel.name == name)
     )
     if existing is not None and existing != own_id:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, f"a notification channel named {name!r} already exists"
-        )
+        raise _name_conflict(name)
+
+
+def _name_conflict(name: str) -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT, f"a notification channel named {name!r} already exists"
+    )
+
+
+def _commit(session, name: str) -> None:
+    """Commit; a request at the same time may have taken the name after ``_check_name``."""
+    try:
+        session.commit()
+    except IntegrityError as exc:  # the name is the only constraint a request can violate
+        session.rollback()
+        raise _name_conflict(name) from exc
 
 
 def _get(session, channel_id: uuid.UUID) -> NotificationChannel:
@@ -70,7 +84,7 @@ def create_channel(
         target_id=channel_id,
         detail={"name": channel.name, "service": channel.service, "events": channel.events},
     )
-    session.commit()
+    _commit(session, body.name)
     return channel
 
 
@@ -99,8 +113,14 @@ def test_channel(
     except (notifications.NotificationError, notifications.InvalidNotificationUrl) as exc:
         error = str(exc)
     if body.url is None:
-        channel.last_status = f"error: {error}" if error else "ok"
-        channel.last_sent_at = datetime.now(UTC)
+        # Not through the object: the channel may have been deleted while sending.
+        session.execute(
+            update(NotificationChannel)
+            .where(NotificationChannel.id == channel.id)
+            .values(
+                last_status=f"error: {error}" if error else "ok", last_sent_at=datetime.now(UTC)
+            )
+        )
     detail = {"service": service, "saved": body.url is None}
     if channel:
         detail["name"] = channel.name
@@ -126,9 +146,10 @@ def update_channel(
     audit: AuditDep,
 ):
     channel = _get(session, channel_id)
+    name = channel.name
     if body.name is not None:
-        _check_name(session, body.name, channel_id)
-        channel.name = body.name
+        name = body.name
+        _check_name(session, name, channel_id)
     if body.events is not None:
         channel.events = body.events
     if body.enabled is not None:
@@ -138,6 +159,7 @@ def update_channel(
         channel.service = _service_name(url)
         channel.url_ciphertext = notifications.encrypt_url(cipher, channel_id, url)
         channel.last_status = channel.last_sent_at = None
+    channel.name = name  # last: a query after this would flush it before _commit
     audit.record(
         "notification_channel.update",
         target_type="notification_channel",
@@ -147,7 +169,7 @@ def update_channel(
             "changed": sorted(body.model_dump(exclude_unset=True, exclude_none=True)),
         },
     )
-    session.commit()
+    _commit(session, name)
     return channel
 
 
