@@ -431,3 +431,17 @@ def test_files_under_the_previous_account(ctx):
     assert ctx.client.delete(url).status_code == 204
     assert list(directory.iterdir()) == []
     assert ctx.client.delete(f"/api/acme-accounts/{old}").status_code == 204
+
+
+def test_edit_when_the_task_cannot_be_queued(ctx, monkeypatch):
+    def _down(*_args):
+        raise RuntimeError("redis is down")
+
+    _, url = _issued(ctx)
+    monkeypatch.setattr("certsilo.api.certificates.obtain_certificate.delay", _down)
+    response = ctx.client.patch(url, json={"key_type": "EC256"})
+    assert response.status_code == 200
+    after = response.json()
+    # Not pending: the daily scan would skip it.
+    assert (after["status"], after["key_type"]) == ("failed", "EC256")
+    assert "could not queue" in after["last_error"]

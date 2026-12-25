@@ -1,3 +1,4 @@
+import logging
 import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,7 @@ from certsilo.schemas import (
 from certsilo.worker.lock import issuance_lock
 from certsilo.worker.tasks import PROVIDER_DELETED, dry_run_certificate, obtain_certificate
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["certificates"])
 
 ISSUING = "issuance is in progress; try again when it has finished"
@@ -195,7 +197,14 @@ def update_certificate(
         )
         session.commit()
     if reissue:  # after the lock is released, or the task could be skipped
-        obtain_certificate.delay(str(cert_id))
+        try:
+            obtain_certificate.delay(str(cert_id))
+        except Exception:  # Celery raises different types, depending on what is unreachable
+            # The daily scan retries failed certificates, but not pending ones.
+            log.exception("could not queue the issuance of certificate %s", cert_id)
+            cert.status = CertificateStatus.FAILED
+            cert.last_error = "could not queue the issuance; it is retried by the daily scan"
+            session.commit()
     return cert
 
 

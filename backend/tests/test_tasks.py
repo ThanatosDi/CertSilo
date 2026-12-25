@@ -1,4 +1,3 @@
-import json
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -240,7 +239,14 @@ def test_previous_account_files_removed_only_after_success(db, monkeypatch, tmp_
 
 @pytest.mark.parametrize(
     ("stored", "forced"),
-    [({"keyType": "EC384"}, False), ({"keyType": "RSA2048"}, True), ({}, False), (None, False)],
+    [
+        ('{"keyType": "EC384"}', False),
+        ('{"keyType": "RSA2048"}', True),
+        ("{}", False),
+        ("[]", False),
+        ("{broken", False),
+        (None, False),
+    ],
 )
 def test_changed_key_type_forces_renewal(db, monkeypatch, tmp_path, stored, forced):
     settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
@@ -250,7 +256,7 @@ def test_changed_key_type_forces_renewal(db, monkeypatch, tmp_path, stored, forc
         directory = tmp_path / str(s.get(Certificate, cert_id).acme_account_id) / "certificates"
     directory.mkdir(parents=True)
     if stored is not None:
-        (directory / "example.com.json").write_text(json.dumps(stored))
+        (directory / "example.com.json").write_text(stored)
     calls = []
     monkeypatch.setattr(
         tasks, "run_lego", lambda _s, req, *_: calls.append(req) or LegoResult(1, "", "x")
