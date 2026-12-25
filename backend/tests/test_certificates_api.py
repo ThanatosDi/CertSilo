@@ -17,7 +17,16 @@ from certsilo.db import get_session
 from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.lego.runner import LegoResult
 from certsilo.main import app
-from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
+from certsilo.models import (
+    AcmeAccount,
+    AuditLog,
+    Base,
+    Certificate,
+    CertificateStatus,
+    DnsProvider,
+    SecretManager,
+)
+from certsilo.secrets.base import SecretBackendError
 
 LEGO_PROVIDERS = (
     LegoProvider(
@@ -241,6 +250,53 @@ def test_delete_acme_account(ctx):
     assert ctx.client.delete(url).status_code == 204
     assert [d.name for d in ctx.lego.iterdir()] == ["other"]
     assert ctx.client.delete(url).status_code == 404
+
+
+def test_edit_reads_only_changed_refs(ctx, monkeypatch):
+    read = []
+
+    class Backend:
+        down = False
+
+        def validate_ref(self, ref):
+            pass
+
+        def resolve_many(self, refs):
+            if self.down:
+                raise SecretBackendError("login failed")
+            read.append(dict(refs))
+
+    monkeypatch.setattr("certsilo.api.dns_providers.backend_for", lambda *_: Backend())
+    manager = SecretManager(name="m", type="proton_pass", credentials_ciphertext="x")
+    ctx.session.add(manager)
+    ctx.session.commit()
+    refs = {"CF_DNS_API_TOKEN": "pass://v/i/token", "CF_API_KEY": "pass://v/i/key"}
+    body = {
+        "name": "p",
+        "lego_provider": "cloudflare",
+        "secret_manager_id": str(manager.id),
+        "fields": refs,
+    }
+    created = ctx.client.post("/api/dns-providers", json=body).json()
+    assert read == [refs]
+    url = f"/api/dns-providers/{created['id']}"
+
+    def _edit(name, fields):
+        return ctx.client.patch(url, json={"name": name, "fields": fields})
+
+    monkeypatch.setattr(Backend, "down", True)
+    assert _edit("renamed", refs).status_code == 200
+    changed = refs | {"CF_API_KEY": "pass://v/i/new"}
+    assert _edit("renamed", changed).status_code == 422
+    monkeypatch.setattr(Backend, "down", False)
+    response = _edit("renamed", changed)
+    assert response.status_code == 200
+    assert read[1:] == [{"CF_API_KEY": "pass://v/i/new"}]
+    assert {env: f["ref"] for env, f in response.json()["fields"].items()} == changed
+    logs = ctx.session.scalars(
+        select(AuditLog).where(AuditLog.action == "dns_provider.update")
+    ).all()
+    assert sorted(log.detail["changed_fields"] for log in logs) == [[], ["CF_API_KEY"]]
 
 
 def test_edit_dns_provider(ctx):
