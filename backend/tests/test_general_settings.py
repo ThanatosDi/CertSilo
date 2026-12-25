@@ -91,6 +91,13 @@ def test_stored_value_no_longer_valid(ctx):
     assert ctx.client.get(API).json() == corrected
 
 
+@pytest.mark.parametrize("value", [[], "en", 1])
+def test_stored_value_is_not_an_object(ctx, value):
+    ctx.session.add(SystemSetting(key="general", value=value))
+    ctx.session.commit()
+    assert ctx.client.get(API).json() == DEFAULTS
+
+
 def test_first_value_stored_twice_at_the_same_time(ctx, monkeypatch):
     def _conflict():
         raise IntegrityError("insert", {}, Exception("duplicate key"))

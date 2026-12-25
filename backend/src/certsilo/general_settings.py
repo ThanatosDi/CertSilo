@@ -49,6 +49,9 @@ def load_general_settings(session: Session) -> GeneralSettings:
     row = session.get(SystemSetting, KEY)
     if row is None:
         return GeneralSettings()
+    if not isinstance(row.value, dict):  # only after editing the database by hand
+        log.warning("invalid general settings, using the defaults")
+        return GeneralSettings()
     try:
         return GeneralSettings.model_validate(row.value)
     except ValidationError as exc:
