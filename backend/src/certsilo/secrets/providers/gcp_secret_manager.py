@@ -6,10 +6,12 @@ import re
 from pydantic import BaseModel, SecretStr
 
 from certsilo.secrets.base import (
+    SEE_LOG,
     ExternalSecretBackend,
     InvalidSecretRef,
     SecretBackendError,
     SecretResolveError,
+    log_failure,
 )
 from certsilo.secrets.registry import register
 
@@ -31,6 +33,15 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
     required_modules = ("google.cloud.secretmanager",)
     health_check_connects = False
 
+    def _failure(self, what: str, exc: Exception) -> str:
+        """Only the type for the user; the reason goes to the log, without the key."""
+        key = self.credentials.service_account_json.get_secret_value()
+        private_key = str(json.loads(key).get("private_key", ""))
+        log_failure(
+            what, f"{type(exc).__name__}: {exc}", [key, private_key, *private_key.split("\n")]
+        )
+        return f"{what}: {type(exc).__name__} {SEE_LOG}"
+
     def _client(self):
         from google.cloud import secretmanager
 
@@ -38,12 +49,13 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
             info = json.loads(self.credentials.service_account_json.get_secret_value())
         except json.JSONDecodeError as exc:
             raise SecretBackendError("service account JSON is not valid JSON") from exc
+        if not isinstance(info, dict):
+            raise SecretBackendError("service account JSON is not a JSON object")
         try:
             return secretmanager.SecretManagerServiceClient.from_service_account_info(info)
         except Exception as exc:
-            raise SecretBackendError(
-                f"not a valid service account key: {type(exc).__name__}"
-            ) from exc
+            what = "not a valid service account key"
+            raise SecretBackendError(self._failure(what, exc)) from exc
 
     def validate_ref(self, ref: str) -> None:
         if not _REF.match(ref):
@@ -58,9 +70,13 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
         for name, ref in refs.items():
             self.validate_ref(ref)
             try:
-                out[name] = client.access_secret_version(name=ref).payload.data.decode()
+                data = client.access_secret_version(name=ref).payload.data
             except Exception as exc:
-                raise SecretResolveError(f"GCP: cannot access {ref}: {type(exc).__name__}") from exc
+                raise SecretResolveError(self._failure(f"GCP: cannot access {ref}", exc)) from exc
+            try:
+                out[name] = data.decode()
+            except UnicodeDecodeError:
+                raise SecretResolveError(f"GCP: {ref} is not UTF-8 text") from None
         return out
 
     def health_check(self) -> None:

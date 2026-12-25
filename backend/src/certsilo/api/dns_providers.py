@@ -138,7 +138,13 @@ def update_provider(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"value required: {', '.join(missing)}"
         )
-    changed = {env: v for env, v in body.fields.items() if v is not None}
+    # The form sends unchanged refs along. They are not read again: otherwise not even the name
+    # could be changed while the secret manager is unreachable.
+    changed = {
+        env: v
+        for env, v in body.fields.items()
+        if v is not None and (env not in old or old[env].get("ref") != v)
+    }
     # Stored values are write-only. Without this, pointing e.g. CLOUDFLARE_BASE_URL at another
     # host while keeping the token would reveal it. Refs are not secret, so not needed there.
     if provider.secret_manager_id is None and (moved := lego_providers.redirecting(changed)):
