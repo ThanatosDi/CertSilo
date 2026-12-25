@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import LegoEnvVarList from '@/components/LegoEnvVarList.vue'
-import LegoProviderCombobox from '@/components/LegoProviderCombobox.vue'
+import SearchCombobox from '@/components/SearchCombobox.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,6 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
 
 const FERNET = 'fernet'
@@ -60,6 +61,9 @@ const refExample = computed(() => {
 
 const legoProvider = computed(() =>
   legoProviders.value.find((p) => p.code === form.value.lego_provider),
+)
+const legoOptions = computed(() =>
+  legoProviders.value.map((p) => ({ value: p.code, label: p.name, hint: p.code })),
 )
 const usedEnvs = computed(() => form.value.fields.map((f) => f.env.trim()))
 
@@ -172,7 +176,7 @@ async function save() {
     form.value = emptyForm()
     await load()
   } catch {
-    error.value = '無法連線到伺服器'
+    error.value = t('common.offline')
   } finally {
     saving.value = false
   }
@@ -207,40 +211,45 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold">DNS Providers</h1>
+        <h1 class="text-2xl font-semibold">{{ t('nav.dnsProviders') }}</h1>
         <p class="text-sm text-muted-foreground">
-          lego 的 DNS-01 provider 與其認證。欄位名稱請對照
-          <a class="underline" href="https://go-acme.github.io/lego/dns/" target="_blank">
-            lego DNS 文件
-          </a>
-          的環境變數。
+          <i18n-t keypath="dns.description" scope="global">
+            <template #link>
+              <a class="underline" href="https://go-acme.github.io/lego/dns/" target="_blank">{{
+                t('dns.legoDocs')
+              }}</a>
+            </template>
+          </i18n-t>
         </p>
       </div>
       <Dialog v-model:open="open">
-        <Button @click="openCreate">新增</Button>
+        <Button @click="openCreate">{{ t('common.add') }}</Button>
         <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{{ editing ? '編輯' : '新增' }} DNS Provider</DialogTitle>
+            <DialogTitle>{{ editing ? t('dns.editTitle') : t('dns.newTitle') }}</DialogTitle>
             <DialogDescription v-if="editing">
-              已儲存的值不會顯示，留空代表不變更。DNS 提供者與儲存位置不能修改，需要時請另外新增。
+              {{ t('dns.editDescription') }}
             </DialogDescription>
             <DialogDescription v-else>
-              選 Fernet：直接輸入值，加密後存在資料庫。選外部 Secret Manager：輸入 ref，儲存前會試讀一次。
+              {{ t('dns.newDescription') }}
             </DialogDescription>
           </DialogHeader>
           <form class="space-y-4" @submit.prevent="save">
             <div class="grid grid-cols-2 gap-4">
               <div class="space-y-2">
-                <Label for="dns-name">名稱</Label>
+                <Label for="dns-name">{{ t('common.name') }}</Label>
                 <Input id="dns-name" v-model="form.name" required />
               </div>
               <div class="space-y-2">
-                <Label for="dns-lego">DNS 提供者</Label>
-                <LegoProviderCombobox
+                <Label for="dns-lego">{{ t('dns.provider') }}</Label>
+                <SearchCombobox
                   v-if="legoProviders.length && !editing"
                   id="dns-lego"
                   :model-value="form.lego_provider"
-                  :options="legoProviders"
+                  :options="legoOptions"
+                  :placeholder="t('dns.providerSearch')"
+                  :toggle-label="t('dns.providerShowAll')"
+                  :empty-text="t('dns.providerNotFound')"
                   @update:model-value="onLegoProviderChange"
                 />
                 <!-- Editing: read-only. List could not be loaded: the lego code can be typed. -->
@@ -255,7 +264,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
               </div>
             </div>
             <div class="space-y-2">
-              <Label>Secret 儲存位置</Label>
+              <Label>{{ t('dns.storage') }}</Label>
               <Select
                 :model-value="form.storage"
                 :disabled="!!editing"
@@ -263,7 +272,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
               >
                 <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem :value="FERNET">Fernet（加密存於資料庫）</SelectItem>
+                  <SelectItem :value="FERNET">{{ t('dns.storageFernet') }}</SelectItem>
                   <SelectItem
                     v-for="m in managers"
                     :key="m.id"
@@ -276,11 +285,11 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
               </Select>
             </div>
             <div class="space-y-2">
-              <Label>欄位（環境變數 → {{ isFernet ? '值' : 'ref' }}）</Label>
+              <Label>{{ isFernet ? t('dns.fieldValues') : t('dns.fieldRefs') }}</Label>
               <div v-for="(field, i) in form.fields" :key="i" class="flex gap-2">
                 <Input
                   v-model="field.env"
-                  aria-label="環境變數名稱"
+                  :aria-label="t('dns.envName')"
                   placeholder="CF_DNS_API_TOKEN"
                   class="w-2/5 font-mono text-xs"
                   required
@@ -288,9 +297,17 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
                 <Input
                   :id="`dns-value-${i}`"
                   v-model="field.value"
-                  :aria-label="`${field.env || '欄位'} 的${isFernet ? '值' : ' ref'}`"
+                  :aria-label="
+                    t(isFernet ? 'dns.valueOf' : 'dns.refOf', { field: field.env || t('dns.field') })
+                  "
                   :type="isFernet ? 'password' : 'text'"
-                  :placeholder="keepsValue(field) ? '不變更' : isFernet ? '值' : refExample"
+                  :placeholder="
+                    keepsValue(field)
+                      ? t('common.unchanged')
+                      : isFernet
+                        ? t('dns.value')
+                        : refExample
+                  "
                   class="flex-1 font-mono text-xs"
                   autocomplete="off"
                   :required="!keepsValue(field)"
@@ -299,7 +316,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
                   type="button"
                   size="icon"
                   variant="ghost"
-                  aria-label="移除欄位"
+                  :aria-label="t('dns.removeField')"
                   :disabled="form.fields.length === 1"
                   @click="form.fields.splice(i, 1)"
                 >
@@ -312,7 +329,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
                 variant="outline"
                 @click="form.fields.push({ env: '', value: '' })"
               >
-                <PlusIcon class="size-4" /> 新增欄位
+                <PlusIcon class="size-4" /> {{ t('dns.addField') }}
               </Button>
               <LegoEnvVarList
                 v-if="legoProvider"
@@ -323,7 +340,9 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
             </div>
             <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
             <DialogFooter>
-              <Button type="submit" :disabled="saving || !form.lego_provider">{{ saving ? '驗證中…' : '儲存' }}</Button>
+              <Button type="submit" :disabled="saving || !form.lego_provider">
+                {{ saving ? t('dns.verifying') : t('common.save') }}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -333,11 +352,11 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>名稱</TableHead>
-          <TableHead>DNS 提供者</TableHead>
-          <TableHead>Secret 儲存</TableHead>
-          <TableHead>欄位</TableHead>
-          <TableHead class="text-right">操作</TableHead>
+          <TableHead>{{ t('common.name') }}</TableHead>
+          <TableHead>{{ t('dns.provider') }}</TableHead>
+          <TableHead>{{ t('dns.storageColumn') }}</TableHead>
+          <TableHead>{{ t('dns.fields') }}</TableHead>
+          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -351,29 +370,29 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
             </Badge>
           </TableCell>
           <TableCell class="space-x-2 text-right">
-            <Button size="sm" variant="outline" @click="openEdit(p)">編輯</Button>
-            <Button size="sm" variant="destructive" @click="askRemove(p)">刪除</Button>
+            <Button size="sm" variant="outline" @click="openEdit(p)">{{ t('common.edit') }}</Button>
+            <Button size="sm" variant="destructive" @click="askRemove(p)">{{ t('common.delete') }}</Button>
           </TableCell>
         </TableRow>
         <TableRow v-if="!providers.length">
-          <TableCell colspan="5" class="text-center text-muted-foreground">尚未設定</TableCell>
+          <TableCell colspan="5" class="text-center text-muted-foreground">{{ t('common.notConfigured') }}</TableCell>
         </TableRow>
       </TableBody>
     </Table>
 
     <ConfirmDeleteDialog
       v-model:open="deleteOpen"
-      :title="`刪除 DNS Provider「${deleteTarget?.name}」？`"
-      description="刪除後，使用此 provider 的憑證將無法再續期，除非改選其他 provider；到期後就會失效。此動作無法復原。"
+      :title="t('dns.deleteTitle', { name: deleteTarget?.name })"
+      :description="t('dns.deleteDescription')"
       :action="remove"
     >
       <div v-if="affected?.length" class="rounded-lg border border-destructive/40 p-3">
-        <p class="font-medium text-destructive">{{ affected.length }} 張憑證將無法續期：</p>
+        <p class="font-medium text-destructive">{{ t('dns.affected', { count: affected.length }) }}</p>
         <ul class="mt-1 max-h-40 list-inside list-disc overflow-y-auto font-mono text-xs">
           <li v-for="name in affected" :key="name" class="break-all">{{ name }}</li>
         </ul>
       </div>
-      <p v-else-if="affected" class="text-muted-foreground">目前沒有憑證使用它。</p>
+      <p v-else-if="affected" class="text-muted-foreground">{{ t('dns.notUsed') }}</p>
     </ConfirmDeleteDialog>
   </div>
 </template>

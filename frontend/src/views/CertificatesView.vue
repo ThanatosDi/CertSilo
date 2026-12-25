@@ -15,8 +15,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { t, tOptional } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useSettingsStore } from '@/stores/settings'
 
+const { formatDateTime } = useSettingsStore()
 const certificates = ref<Schemas['CertificateOut'][]>([])
 
 const statusVariant = {
@@ -25,13 +28,6 @@ const statusVariant = {
   pending: 'outline',
   failed: 'destructive',
 } as const
-
-const statusLabel: Record<string, string> = {
-  draft: '未簽發',
-  pending: '簽發中',
-  valid: '有效',
-  failed: '失敗',
-}
 
 function isRunning(c: Schemas['CertificateOut']) {
   return c.status === 'pending' || c.dry_run_status === 'pending'
@@ -94,10 +90,6 @@ async function remove() {
   await load()
 }
 
-function formatDate(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString() : '—'
-}
-
 onMounted(load)
 onUnmounted(() => {
   unmounted = true
@@ -109,8 +101,8 @@ onUnmounted(() => {
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold">憑證</h1>
-        <p class="text-sm text-muted-foreground">Celery Beat 每日掃描即將到期的憑證並自動續期。</p>
+        <h1 class="text-2xl font-semibold">{{ t('nav.certificates') }}</h1>
+        <p class="text-sm text-muted-foreground">{{ t('certificates.description') }}</p>
       </div>
       <NewCertificateDialog @created="load" />
     </div>
@@ -118,11 +110,11 @@ onUnmounted(() => {
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>名稱</TableHead>
-          <TableHead>網域</TableHead>
-          <TableHead>狀態</TableHead>
-          <TableHead>到期</TableHead>
-          <TableHead class="text-right">操作</TableHead>
+          <TableHead>{{ t('common.name') }}</TableHead>
+          <TableHead>{{ t('certificates.domains') }}</TableHead>
+          <TableHead>{{ t('common.status') }}</TableHead>
+          <TableHead>{{ t('certificates.expires') }}</TableHead>
+          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -134,7 +126,7 @@ onUnmounted(() => {
               :variant="statusVariant[c.status as keyof typeof statusVariant] ?? 'outline'"
               :title="c.last_error ?? ''"
             >
-              {{ statusLabel[c.status] ?? c.status }}
+              {{ tOptional(`certificates.statuses.${c.status}`) ?? c.status }}
             </Badge>
             <p
               v-if="c.last_error"
@@ -143,35 +135,43 @@ onUnmounted(() => {
             >
               {{ c.last_error }}
             </p>
-            <p v-if="!c.dns_provider_id" class="mt-1 text-xs text-destructive">
-              無法續期：DNS Provider 已刪除，請編輯憑證改選一個
+            <p
+              v-if="!c.dns_provider_id"
+              class="mt-1 max-w-sm text-xs whitespace-normal text-destructive"
+            >
+              {{ t('certificates.providerDeleted') }}
             </p>
             <div v-if="c.dry_run_status" class="mt-1 max-w-sm text-xs whitespace-normal">
               <span v-if="c.dry_run_status === 'pending'" class="text-muted-foreground">
-                測試簽發中…
+                {{ t('certificates.dryRunPending') }}
               </span>
               <span v-else-if="c.dry_run_status === 'passed'" class="text-muted-foreground">
-                ✓ 測試通過（{{ formatDate(c.dry_run_at) }}）
+                {{ t('certificates.dryRunPassed', { time: formatDateTime(c.dry_run_at) }) }}
               </span>
               <p
                 v-else
                 class="line-clamp-3 break-words text-destructive"
                 :title="c.dry_run_error ?? ''"
               >
-                測試失敗（{{ formatDate(c.dry_run_at) }}）：{{ c.dry_run_error }}
+                {{
+                  t('certificates.dryRunFailed', {
+                    time: formatDateTime(c.dry_run_at),
+                    error: c.dry_run_error,
+                  })
+                }}
               </p>
             </div>
           </TableCell>
-          <TableCell>{{ formatDate(c.not_after) }}</TableCell>
+          <TableCell>{{ formatDateTime(c.not_after) }}</TableCell>
           <TableCell class="space-x-2 text-right">
             <Button
               size="sm"
               variant="outline"
-              title="用 Let's Encrypt 測試環境跑一次，不影響現有憑證"
+              :title="t('certificates.dryRunHint')"
               :disabled="!c.dns_provider_id || isRunning(c)"
               @click="dryRun(c.id)"
             >
-              測試簽發
+              {{ t('certificates.dryRun') }}
             </Button>
             <Button
               size="sm"
@@ -179,13 +179,13 @@ onUnmounted(() => {
               :disabled="!c.dns_provider_id || isRunning(c)"
               @click="renew(c.id)"
             >
-              {{ c.status === 'draft' ? '正式簽發' : '立即續期' }}
+              {{ c.status === 'draft' ? t('certificates.issue') : t('certificates.renew') }}
             </Button>
             <Button
               size="icon-sm"
               variant="ghost"
-              title="編輯"
-              :aria-label="`編輯 ${c.name}`"
+              :title="t('common.edit')"
+              :aria-label="t('common.editItem', { name: c.name })"
               @click="edit(c)"
             >
               <PencilIcon />
@@ -193,9 +193,9 @@ onUnmounted(() => {
             <Button
               size="icon-sm"
               variant="ghost"
-              title="刪除"
+              :title="t('common.delete')"
               class="text-destructive hover:text-destructive"
-              :aria-label="`刪除 ${c.name}`"
+              :aria-label="t('common.deleteItem', { name: c.name })"
               @click="askRemove(c)"
             >
               <TrashIcon />
@@ -203,7 +203,7 @@ onUnmounted(() => {
           </TableCell>
         </TableRow>
         <TableRow v-if="!certificates.length">
-          <TableCell colspan="5" class="text-center text-muted-foreground">尚無憑證</TableCell>
+          <TableCell colspan="5" class="text-center text-muted-foreground">{{ t('certificates.empty') }}</TableCell>
         </TableRow>
       </TableBody>
     </Table>
@@ -211,12 +211,12 @@ onUnmounted(() => {
     <EditCertificateDialog v-model:open="editOpen" :certificate="target" @saved="load" />
     <ConfirmDeleteDialog
       v-model:open="deleteOpen"
-      :title="`刪除憑證「${target?.name}」？`"
-      description="會刪除 CertSilo 內的憑證與私鑰，並停止自動續期，無法復原。"
+      :title="t('certificates.deleteTitle', { name: target?.name })"
+      :description="t('certificates.deleteDescription')"
       :action="remove"
     >
       <p v-if="target?.not_after" class="text-muted-foreground">
-        憑證不會被撤銷：已部署到其他主機的副本在 {{ formatDate(target.not_after) }} 前仍然有效。
+        {{ t('certificates.notRevoked', { time: formatDateTime(target.not_after) }) }}
       </p>
     </ConfirmDeleteDialog>
   </div>

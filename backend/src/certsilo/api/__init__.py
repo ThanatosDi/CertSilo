@@ -5,6 +5,7 @@ from certsilo.api import (
     auth,
     certificates,
     dns_providers,
+    general_settings,
     notifications,
     secret_managers,
     system,
@@ -29,5 +30,6 @@ protected.include_router(dns_providers.router)
 protected.include_router(certificates.router)
 protected.include_router(notifications.router)
 protected.include_router(audit_logs.router)
+protected.include_router(general_settings.router)
 protected.include_router(system.router)
 api_router.include_router(protected)

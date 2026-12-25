@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { t } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
 
 const open = defineModel<boolean>('open', { required: true })
@@ -31,7 +32,7 @@ function reset() {
 async function submit() {
   error.value = ''
   if (form.value.next !== form.value.repeat) {
-    error.value = '兩次輸入的新密碼不一致'
+    error.value = t('password.mismatch')
     return
   }
   const { error: err } = await api.POST('/api/auth/password', {
@@ -50,13 +51,13 @@ async function submit() {
   <Dialog v-model:open="open" @update:open="(v) => v && reset()">
     <DialogContent class="sm:max-w-sm">
       <DialogHeader>
-        <DialogTitle>變更密碼</DialogTitle>
-        <DialogDescription>變更後，其他裝置上的登入會被登出。</DialogDescription>
+        <DialogTitle>{{ t('nav.changePassword') }}</DialogTitle>
+        <DialogDescription>{{ t('password.description') }}</DialogDescription>
       </DialogHeader>
-      <p v-if="done" class="text-sm">密碼已更新。</p>
+      <p v-if="done" class="text-sm">{{ t('password.done') }}</p>
       <form v-else class="space-y-4" @submit.prevent="submit">
         <div class="space-y-2">
-          <Label for="pw-current">目前密碼</Label>
+          <Label for="pw-current">{{ t('password.current') }}</Label>
           <Input
             id="pw-current"
             v-model="form.current"
@@ -66,7 +67,7 @@ async function submit() {
           />
         </div>
         <div class="space-y-2">
-          <Label for="pw-new">新密碼（至少 {{ MIN_LENGTH }} 字元）</Label>
+          <Label for="pw-new">{{ t('password.new', { min: MIN_LENGTH }) }}</Label>
           <Input
             id="pw-new"
             v-model="form.next"
@@ -77,7 +78,7 @@ async function submit() {
           />
         </div>
         <div class="space-y-2">
-          <Label for="pw-repeat">再次輸入新密碼</Label>
+          <Label for="pw-repeat">{{ t('password.repeat') }}</Label>
           <Input
             id="pw-repeat"
             v-model="form.repeat"
@@ -89,7 +90,7 @@ async function submit() {
         </div>
         <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
         <DialogFooter>
-          <Button type="submit">更新密碼</Button>
+          <Button type="submit">{{ t('password.submit') }}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

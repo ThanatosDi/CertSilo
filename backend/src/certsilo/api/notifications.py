@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from certsilo import notifications
 from certsilo.api.deps import AuditDep, CipherDep, SessionDep
 from certsilo.crypto import DecryptionError
+from certsilo.general_settings import load_general_settings
 from certsilo.models import NotificationChannel
 from certsilo.schemas import (
     NotificationChannelCreate,
@@ -107,10 +108,11 @@ def test_channel(
             ) from exc
         service = channel.service
 
+    title, message = notifications.test_message(load_general_settings(session))
     session.commit()  # no open transaction while waiting for the service
     error = None
     try:
-        notifications.send(url, "[CertSilo] 測試通知", "收到這則訊息代表通知設定正確。")
+        notifications.send(url, title, message)
     except (notifications.NotificationError, notifications.InvalidNotificationUrl) as exc:
         error = str(exc)
     if body.url is None:

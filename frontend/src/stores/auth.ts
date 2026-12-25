@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
+import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -21,8 +22,8 @@ export const useAuthStore = defineStore('auth', () => {
       body: { username, password },
     })
     if (error) {
-      if (response.status === 401) return '帳號或密碼錯誤'
-      if (response.status === 429) return '登入失敗次數過多，請稍後再試'
+      if (response.status === 401) return t('login.invalid')
+      if (response.status === 429) return t('login.throttled')
       return errorMessage(error)
     }
     user.value = data

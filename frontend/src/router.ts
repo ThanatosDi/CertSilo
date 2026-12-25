@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import { onUnauthorized } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSettingsStore } from '@/stores/settings'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -33,8 +34,13 @@ export const router = createRouter({
     {
       path: '/settings',
       component: () => import('@/views/SettingsView.vue'),
-      redirect: { name: 'secret-managers' },
+      redirect: { name: 'general-settings' },
       children: [
+        {
+          path: 'general',
+          name: 'general-settings',
+          component: () => import('@/views/GeneralSettingsView.vue'),
+        },
         {
           path: 'secret-managers',
           name: 'secret-managers',
@@ -75,6 +81,9 @@ router.beforeEach(async (to) => {
     return to.name === 'login' && auth.user ? safeRedirect(to.query.redirect) : true
   }
   if (!auth.user) return { name: 'login', query: { redirect: to.fullPath } }
+  // Before the first page is shown, so it does not change language or times afterwards.
+  const settings = useSettingsStore()
+  if (!settings.general) await settings.load()
   return true
 })
 

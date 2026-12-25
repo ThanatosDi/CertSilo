@@ -29,14 +29,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { type MessageKey, t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useSettingsStore } from '@/stores/settings'
 
 type Channel = Schemas['NotificationChannelOut']
 type Event = Channel['events'][number]
 
-const EVENTS: { value: Event; label: string }[] = [
-  { value: 'certificate.failed', label: '簽發 / 續期失敗' },
-  { value: 'certificate.issued', label: '簽發 / 續期成功' },
+const EVENTS: { value: Event; label: MessageKey }[] = [
+  { value: 'certificate.failed', label: 'notifications.eventFailed' },
+  { value: 'certificate.issued', label: 'notifications.eventIssued' },
 ]
 const EXAMPLES = [
   ['Discord', 'discord://webhook_id/webhook_token'],
@@ -47,6 +49,7 @@ const EXAMPLES = [
   ['Webhook', 'jsons://example.com/path'],
 ]
 
+const { formatDateTime } = useSettingsStore()
 const channels = ref<Channel[]>([])
 const loadError = ref('')
 
@@ -56,7 +59,7 @@ async function load() {
     loadError.value = data ? '' : errorMessage(err)
     if (data) channels.value = data
   } catch {
-    loadError.value = '無法連線到伺服器'
+    loadError.value = t('common.offline')
   }
 }
 
@@ -122,7 +125,7 @@ async function save() {
     open.value = false
     await load()
   } catch {
-    error.value = '無法連線到伺服器'
+    error.value = t('common.offline')
   } finally {
     saving.value = false
   }
@@ -148,10 +151,10 @@ async function sendTest(body: Schemas['NotificationChannelTest']) {
     const { data, error: err } = await api.POST('/api/notification-channels/test', { body })
     if (!data) return { ok: false, message: errorMessage(err) }
     return data.ok
-      ? { ok: true, message: `已透過 ${data.service} 送出測試通知，請確認有收到` }
+      ? { ok: true, message: t('notifications.testSent', { service: data.service }) }
       : { ok: false, message: data.error ?? '' }
   } catch {
-    return { ok: false, message: '無法連線到伺服器' }
+    return { ok: false, message: t('common.offline') }
   }
 }
 
@@ -197,8 +200,8 @@ async function remove() {
 
 function lastSent(channel: Channel) {
   if (!channel.last_sent_at) return '—'
-  const status = channel.last_status === 'ok' ? '成功' : channel.last_status
-  return `${new Date(channel.last_sent_at).toLocaleString()} ${status}`
+  const status = channel.last_status === 'ok' ? t('common.success') : channel.last_status
+  return `${formatDateTime(channel.last_sent_at)} ${status}`
 }
 
 onMounted(load)
@@ -208,29 +211,35 @@ onMounted(load)
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-lg font-semibold">通知</h2>
+        <h2 class="text-lg font-semibold">{{ t('settings.notifications') }}</h2>
         <p class="text-sm text-muted-foreground">
-          憑證簽發 / 續期後，透過
-          <a class="underline" href="https://github.com/caronc/apprise" target="_blank">Apprise</a>
-          發送通知。內容包含憑證名稱、網域、到期日與錯誤原因。
+          <i18n-t keypath="notifications.description" scope="global">
+            <template #link>
+              <a class="underline" href="https://github.com/caronc/apprise" target="_blank"
+                >Apprise</a
+              >
+            </template>
+          </i18n-t>
         </p>
       </div>
       <Dialog v-model:open="open">
-        <Button @click="openCreate">新增</Button>
+        <Button @click="openCreate">{{ t('common.add') }}</Button>
         <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{{ editing ? '編輯' : '新增' }}通知管道</DialogTitle>
+            <DialogTitle>{{
+              editing ? t('notifications.editTitle') : t('notifications.newTitle')
+            }}</DialogTitle>
             <DialogDescription>
               {{
                 editing
-                  ? '已儲存的 URL 不會顯示，留空代表不變更。'
-                  : 'URL 含有認證，會以 CERTSILO_ENCRYPTION_KEY 加密後保存。'
+                  ? t('notifications.editDescription')
+                  : t('notifications.newDescription')
               }}
             </DialogDescription>
           </DialogHeader>
           <form class="space-y-4" @submit.prevent="save">
             <div class="space-y-2">
-              <Label for="nc-name">名稱</Label>
+              <Label for="nc-name">{{ t('common.name') }}</Label>
               <Input id="nc-name" v-model="form.name" maxlength="100" required />
             </div>
             <div class="space-y-2">
@@ -241,11 +250,11 @@ onMounted(load)
                 type="password"
                 autocomplete="new-password"
                 class="font-mono text-xs"
-                :placeholder="editing ? '不變更' : 'discord://webhook_id/webhook_token'"
+                :placeholder="editing ? t('common.unchanged') : 'discord://webhook_id/webhook_token'"
                 :required="!editing"
               />
               <details class="text-sm text-muted-foreground">
-                <summary class="cursor-pointer">URL 格式範例</summary>
+                <summary class="cursor-pointer">{{ t('notifications.examples') }}</summary>
                 <dl class="mt-2 space-y-1">
                   <div v-for="[service, example] in EXAMPLES" :key="service" class="flex gap-2">
                     <dt class="w-20 shrink-0">{{ service }}</dt>
@@ -257,12 +266,12 @@ onMounted(load)
                   href="https://github.com/caronc/apprise/wiki"
                   target="_blank"
                 >
-                  所有支援的服務
+                  {{ t('notifications.allServices') }}
                 </a>
               </details>
             </div>
             <fieldset class="space-y-2">
-              <legend class="mb-2 text-sm font-medium">通知事件</legend>
+              <legend class="mb-2 text-sm font-medium">{{ t('notifications.eventsLegend') }}</legend>
               <label
                 v-for="event in EVENTS"
                 :key="event.value"
@@ -274,20 +283,22 @@ onMounted(load)
                   :value="event.value"
                   class="size-4 accent-primary"
                 />
-                {{ event.label }}
+                {{ t(event.label) }}
               </label>
-              <p v-if="!form.events.length" class="text-sm text-destructive">至少選一項</p>
+              <p v-if="!form.events.length" class="text-sm text-destructive">
+                {{ t('notifications.selectEvent') }}
+              </p>
             </fieldset>
             <div v-if="editing" class="space-y-2">
-              <Label for="nc-enabled">狀態</Label>
+              <Label for="nc-enabled">{{ t('common.status') }}</Label>
               <Select
                 :model-value="form.enabled ? 'on' : 'off'"
                 @update:model-value="(v) => (form.enabled = v === 'on')"
               >
                 <SelectTrigger id="nc-enabled" class="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="on">啟用</SelectItem>
-                  <SelectItem value="off">停用</SelectItem>
+                  <SelectItem value="on">{{ t('common.enabled') }}</SelectItem>
+                  <SelectItem value="off">{{ t('common.disabled') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -298,7 +309,7 @@ onMounted(load)
               class="text-sm break-words"
               :class="testResult.ok ? 'text-muted-foreground' : 'text-destructive'"
             >
-              {{ testResult.ok ? '✓' : '測試失敗：' }} {{ testResult.message }}
+              {{ testResult.ok ? '✓' : t('common.testFailed') }} {{ testResult.message }}
             </p>
             <DialogFooter>
               <Button
@@ -307,10 +318,10 @@ onMounted(load)
                 :disabled="testing || !canTest"
                 @click="testForm"
               >
-                {{ testing ? '發送中…' : '發送測試' }}
+                {{ testing ? t('notifications.sending') : t('notifications.sendTest') }}
               </Button>
               <Button type="submit" :disabled="saving || !form.events.length">
-                {{ saving ? '儲存中…' : '儲存' }}
+                {{ saving ? t('common.saving') : t('common.save') }}
               </Button>
             </DialogFooter>
           </form>
@@ -322,12 +333,12 @@ onMounted(load)
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>名稱</TableHead>
-          <TableHead>服務</TableHead>
-          <TableHead>事件</TableHead>
-          <TableHead>狀態</TableHead>
-          <TableHead>最近發送</TableHead>
-          <TableHead class="text-right">操作</TableHead>
+          <TableHead>{{ t('common.name') }}</TableHead>
+          <TableHead>{{ t('notifications.service') }}</TableHead>
+          <TableHead>{{ t('notifications.events') }}</TableHead>
+          <TableHead>{{ t('common.status') }}</TableHead>
+          <TableHead>{{ t('notifications.lastSent') }}</TableHead>
+          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -337,13 +348,13 @@ onMounted(load)
           <TableCell class="space-x-1">
             <template v-for="event in EVENTS" :key="event.value">
               <Badge v-if="c.events.includes(event.value)" variant="outline">
-                {{ event.label }}
+                {{ t(event.label) }}
               </Badge>
             </template>
           </TableCell>
           <TableCell>
             <Badge :variant="c.enabled ? 'secondary' : 'outline'">
-              {{ c.enabled ? '啟用' : '停用' }}
+              {{ c.enabled ? t('common.enabled') : t('common.disabled') }}
             </Badge>
           </TableCell>
           <TableCell
@@ -362,15 +373,15 @@ onMounted(load)
               :disabled="testingId === c.id"
               @click="testChannel(c)"
             >
-              {{ testingId === c.id ? '發送中…' : '發送測試' }}
+              {{ testingId === c.id ? t('notifications.sending') : t('notifications.sendTest') }}
             </Button>
-            <Button size="sm" variant="outline" @click="openEdit(c)">編輯</Button>
-            <Button size="sm" variant="destructive" @click="askRemove(c)">刪除</Button>
+            <Button size="sm" variant="outline" @click="openEdit(c)">{{ t('common.edit') }}</Button>
+            <Button size="sm" variant="destructive" @click="askRemove(c)">{{ t('common.delete') }}</Button>
           </TableCell>
         </TableRow>
         <TableRow v-if="!channels.length && !loadError">
           <TableCell colspan="6" class="text-center text-muted-foreground">
-            尚未設定。簽發或續期失敗時不會收到通知。
+            {{ t('notifications.empty') }}
           </TableCell>
         </TableRow>
       </TableBody>
@@ -378,8 +389,8 @@ onMounted(load)
 
     <ConfirmDeleteDialog
       v-model:open="deleteOpen"
-      :title="`刪除通知管道「${deleteTarget?.name}」？`"
-      description="刪除後不會再發送通知到這個管道。此動作無法復原。"
+      :title="t('notifications.deleteTitle', { name: deleteTarget?.name })"
+      :description="t('notifications.deleteDescription')"
       :action="remove"
     />
   </div>

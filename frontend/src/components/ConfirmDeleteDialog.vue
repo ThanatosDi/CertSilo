@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { t } from '@/i18n'
 
 const props = defineProps<{
   title: string
@@ -32,7 +33,7 @@ async function confirm() {
     if (message) error.value = message
     else open.value = false
   } catch {
-    error.value = '無法連線到伺服器'
+    error.value = t('common.offline')
   } finally {
     deleting.value = false
   }
@@ -49,9 +50,9 @@ async function confirm() {
       <slot />
       <p v-if="error" role="alert" class="text-destructive">{{ error }}</p>
       <DialogFooter>
-        <Button variant="outline" :disabled="deleting" @click="open = false">取消</Button>
+        <Button variant="outline" :disabled="deleting" @click="open = false">{{ t('common.cancel') }}</Button>
         <Button variant="destructive" :disabled="deleting" @click="confirm">
-          {{ deleting ? '刪除中…' : '確定刪除' }}
+          {{ deleting ? t('confirmDelete.submitting') : t('confirmDelete.submit') }}
         </Button>
       </DialogFooter>
     </DialogContent>

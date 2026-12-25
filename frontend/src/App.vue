@@ -7,18 +7,19 @@ import {
   ShieldCheckIcon,
   UserRoundKeyIcon,
 } from '@lucide/vue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
+import { t } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
 
-const nav = [
-  { to: '/', label: '憑證', icon: ShieldCheckIcon },
-  { to: '/dns-providers', label: 'DNS Providers', icon: GlobeIcon },
-  { to: '/acme-accounts', label: 'ACME 帳號', icon: UserRoundKeyIcon },
-  { to: '/settings', label: '系統設定', icon: SettingsIcon },
-]
+const nav = computed(() => [
+  { to: '/', label: t('nav.certificates'), icon: ShieldCheckIcon },
+  { to: '/dns-providers', label: t('nav.dnsProviders'), icon: GlobeIcon },
+  { to: '/acme-accounts', label: t('nav.acmeAccounts'), icon: UserRoundKeyIcon },
+  { to: '/settings', label: t('nav.settings'), icon: SettingsIcon },
+])
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -51,7 +52,7 @@ async function logout() {
 
       <div v-if="auth.user" class="mt-auto space-y-1 border-t pt-4">
         <div class="truncate px-2 pb-1 text-xs text-muted-foreground">
-          已登入：<span class="font-medium text-foreground">{{ auth.user.username }}</span>
+          {{ t('nav.signedInAs') }}<span class="font-medium text-foreground">{{ auth.user.username }}</span>
         </div>
         <button
           type="button"
@@ -59,7 +60,7 @@ async function logout() {
           @click="passwordOpen = true"
         >
           <LockKeyholeIcon class="size-4" />
-          變更密碼
+          {{ t('nav.changePassword') }}
         </button>
         <button
           type="button"
@@ -67,7 +68,7 @@ async function logout() {
           @click="logout"
         >
           <LogOutIcon class="size-4" />
-          登出
+          {{ t('nav.logout') }}
         </button>
       </div>
     </aside>
