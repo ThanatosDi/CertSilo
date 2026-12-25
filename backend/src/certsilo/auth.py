@@ -31,8 +31,11 @@ TWO_FACTOR_SETUP = "auth.two_factor_setup"
 TWO_FACTOR_ENABLE = "auth.two_factor_enable"
 TWO_FACTOR_DISABLE = "auth.two_factor_disable"
 TWO_FACTOR_RECOVERY_CODES = "auth.two_factor_recovery_codes"
+PASSKEY_ADD = "auth.passkey_add"
+PASSKEY_DELETE = "auth.passkey_delete"
 THROTTLED = "throttled"  # detail.reason of a refused attempt
 WRONG_CODE = "wrong two-factor code"  # detail.reason
+UNKNOWN_PASSKEY_USER = "(passkey)"  # actor of a failed login with a passkey
 MIN_PASSWORD_LENGTH = 12
 # Re-write expires_at at most this often per session.
 _EXTEND_GRANULARITY = timedelta(minutes=5)
@@ -229,6 +232,16 @@ def login_throttled(session: Session, username: str, auditor: Auditor, settings:
     return False
 
 
+def passkey_login_throttled(session: Session, auditor: Auditor, settings: Settings) -> bool:
+    """Too many failed logins from this IP. Signatures cannot be guessed: this limits the audit
+    rows and the work that anyone can cause."""
+    where = (AuditLog.action == LOGIN_ACTION, AuditLog.ip == auditor.ip)
+    if _count_recent(session, settings, *where) < settings.login_max_failures_per_ip:
+        return False
+    _refuse(session, auditor, settings, LOGIN_ACTION, UNKNOWN_PASSKEY_USER, *where)
+    return True
+
+
 def password_change_throttled(
     session: Session, user: User, auditor: Auditor, settings: Settings
 ) -> bool:
@@ -260,15 +273,18 @@ def login_code_throttled(
     return True
 
 
-def two_factor_throttled(
+def sign_in_change_throttled(
     session: Session, user: User, auditor: Auditor, settings: Settings, action: str
 ) -> bool:
-    """Too many wrong passwords or codes for this user in the two-factor settings."""
+    """Too many wrong passwords or codes for this user when changing two-factor authentication
+    or passkeys."""
     actions = (
         TWO_FACTOR_SETUP,
         TWO_FACTOR_ENABLE,
         TWO_FACTOR_DISABLE,
         TWO_FACTOR_RECOVERY_CODES,
+        PASSKEY_ADD,
+        PASSKEY_DELETE,
     )
     where = (AuditLog.action.in_(actions), AuditLog.actor_id == user.id)
     if _count_recent(session, settings, *where) < settings.login_max_failures:

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
 
 from certsilo import auth, two_factor
 from certsilo.api.deps import (
@@ -11,6 +12,8 @@ from certsilo.api.deps import (
     client_ip,
 )
 from certsilo.audit import Auditor
+from certsilo.config import Settings
+from certsilo.models import User
 from certsilo.schemas import LoginRequest, PasswordChange, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -29,6 +32,25 @@ def _set_cookie(response: Response, token: str, secure: bool) -> None:
     )
 
 
+def start_session(
+    session: Session,
+    user: User,
+    auditor: Auditor,
+    settings: Settings,
+    request: Request,
+    response: Response,
+    detail: dict,
+) -> None:
+    """Sign the user in: session, audit row, commit, cookie."""
+    token = auth.create_session(
+        session, user, settings, ip=auditor.ip, user_agent=request.headers.get("user-agent")
+    )
+    auditor.actor = user
+    auditor.record(auth.LOGIN_ACTION, target_type="user", target_id=user.id, detail=detail)
+    session.commit()
+    _set_cookie(response, token, settings.cookie_secure)
+
+
 @router.post("/login", response_model=UserOut)
 def login(
     body: LoginRequest,
@@ -40,9 +62,8 @@ def login(
 ):
     """With two-factor authentication, ``code`` is required too: without it, the correct
     password is answered with 401 "two-factor code required"."""
-    ip = client_ip(request)
     attempted = auth.normalize_username(body.username)[:100]
-    auditor = Auditor(session=session, ip=ip)
+    auditor = Auditor(session=session, ip=client_ip(request))
 
     if auth.login_throttled(session, attempted, auditor, settings):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, THROTTLED_LOGIN)
@@ -75,13 +96,7 @@ def login(
         detail = {"two_factor": method}
 
     auth.maybe_rehash(user, body.password)
-    token = auth.create_session(
-        session, user, settings, ip=ip, user_agent=request.headers.get("user-agent")
-    )
-    auditor.actor = user
-    auditor.record(auth.LOGIN_ACTION, target_type="user", target_id=user.id, detail=detail)
-    session.commit()
-    _set_cookie(response, token, settings.cookie_secure)
+    start_session(session, user, auditor, settings, request, response, detail)
     return user
 
 

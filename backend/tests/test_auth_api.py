@@ -1,4 +1,5 @@
 import json
+import uuid
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -6,7 +7,10 @@ from types import SimpleNamespace
 import pyotp
 import pytest
 from argon2 import PasswordHasher
+from authenticator import Authenticator
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -16,7 +20,7 @@ from certsilo.config import Settings, get_settings
 from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
 from certsilo.main import app
-from certsilo.models import AuditLog, Base, User, UserSession
+from certsilo.models import AuditLog, Base, UsedPasskeyChallenge, User, UserSession
 
 PASSWORD = "correct horse battery"
 SETTINGS = Settings(encryption_key="x" * 16, cookie_secure=False, login_max_failures=3)
@@ -566,3 +570,323 @@ def test_two_factor_needs_login(client):
     for path in ("setup", "enable", "disable", "recovery-codes"):
         body = {"current_password": PASSWORD, "code": "123456"}
         assert client.post(f"/api/auth/two-factor/{path}", json=body).status_code == 401
+
+
+# --- passkeys -----------------------------------------------------------------------------
+
+ORIGIN = "https://certsilo.example.com"
+PASSKEYS = "/api/auth/passkeys"
+
+
+@pytest.fixture
+def public_url(monkeypatch):
+    monkeypatch.setattr(SETTINGS, "public_url", ORIGIN)
+
+
+def add_passkey(client, device: Authenticator | None = None, code=None) -> Authenticator:
+    """``client`` must be logged in."""
+    device = device or Authenticator(ORIGIN)
+    r = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD, "code": code})
+    assert r.status_code == 200, r.text
+    body = {"name": " Laptop ", "credential": device.create(r.json())}
+    r = client.post(PASSKEYS, json=body)
+    assert r.status_code == 201, r.text
+    return device
+
+
+def login_passkey(device: Authenticator, browser: TestClient | None = None):
+    browser = browser or TestClient(app)
+    options = browser.post(f"{PASSKEYS}/login/options").json()
+    return browser.post(f"{PASSKEYS}/login", json={"credential": device.get(options)})
+
+
+def reasons(db) -> list[str | None]:
+    return [r.detail.get("reason") for r in audit_rows(db) if not r.success]
+
+
+def test_passkey_login(client, user, db, public_url):
+    login(client)
+    device = add_passkey(client)
+    (listed,) = client.get(PASSKEYS).json()
+    assert (listed["name"], listed["last_used_at"]) == ("Laptop", None)
+
+    browser = TestClient(app)
+    r = login_passkey(device, browser)
+    assert (r.status_code, r.json()["username"]) == (200, "admin")
+    assert "httponly" in r.headers["set-cookie"].lower()
+    assert browser.get("/api/auth/me").status_code == 200
+    assert client.get(PASSKEYS).json()[0]["last_used_at"] is not None
+    row = audit_rows(db, auth.LOGIN_ACTION)[-1]
+    assert (row.actor, row.detail) == ("admin", {"method": "passkey", "passkey": "Laptop"})
+
+
+def test_passkey_options_require_a_verified_discoverable_credential(client, user, public_url):
+    login(client)
+    add_passkey(client)
+    options = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD}).json()
+    selection = options["authenticatorSelection"]
+    assert (selection["residentKey"], selection["userVerification"]) == ("required", "required")
+    assert options["rp"]["id"] == "certsilo.example.com"
+    assert len(options["excludeCredentials"]) == 1
+    options = client.post(f"{PASSKEYS}/login/options").json()
+    assert options["userVerification"] == "required"
+    assert not options.get("allowCredentials")  # nothing about the existing users
+
+
+def test_passkey_replaces_the_two_factor_code(client, user, clock, public_url):
+    secret, _ = enable_2fa(client, clock)
+    url = f"{PASSKEYS}/options"
+    r = client.post(url, json={"current_password": PASSWORD})
+    assert (r.status_code, r.json()["detail"]) == (400, "two-factor code required")
+    r = client.post(url, json={"current_password": PASSWORD, "code": "nope"})
+    assert r.status_code == 400
+    device = add_passkey(client, code=code_at(secret, clock.now))
+    assert login_passkey(device).status_code == 200
+
+
+def test_passkey_response_works_once(client, user, db, public_url):
+    login(client)
+    device = add_passkey(client)
+    browser = TestClient(app)
+    r = browser.post(f"{PASSKEYS}/login/options")
+    cookies = dict(browser.cookies)
+    body = {"credential": device.get(r.json())}
+    assert browser.post(f"{PASSKEYS}/login", json=body).status_code == 200
+    # Someone who recorded everything, including the cookie.
+    replay = TestClient(app, cookies={k: v for k, v in cookies.items() if "passkey" in k})
+    assert replay.post(f"{PASSKEYS}/login", json=body).status_code == 401
+    assert reasons(db) == ["challenge already used"]
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"origin": "https://certsilo.example.com.evil.test"}, "verification failed"),
+        ({"verifies_user": False}, "verification failed"),
+        ({"key": ec.generate_private_key(ec.SECP256R1())}, "verification failed"),
+        ({"credential_id": b"x" * 32}, "unknown passkey"),
+        ({"user_handle": "AAAA"}, "passkey of another user"),
+        ({"user_handle": 5}, "malformed response"),
+    ],
+)
+def test_passkey_login_rejects(client, user, db, public_url, change, reason):
+    login(client)
+    device = add_passkey(client)
+    for name, value in change.items():
+        setattr(device, name, value)
+    r = login_passkey(device)
+    assert (r.status_code, r.json()["detail"]) == (401, "the passkey was not accepted")
+    assert "set-cookie" not in r.headers
+    assert reasons(db) == [reason]
+
+
+def test_passkey_login_needs_its_own_fresh_challenge(client, user, db, public_url, monkeypatch):
+    login(client)
+    device = add_passkey(client)
+    browser = TestClient(app)
+    options = browser.post(f"{PASSKEYS}/login/options").json()
+    # Of another browser.
+    r = TestClient(app).post(f"{PASSKEYS}/login", json={"credential": device.get(options)})
+    assert r.status_code == 401
+    # Given out for adding a passkey.
+    r = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD})
+    credential = device.get({**r.json(), "rpId": "certsilo.example.com"})
+    assert client.post(f"{PASSKEYS}/login", json={"credential": credential}).status_code == 401
+    # Too old.
+    later = auth.now() + timedelta(minutes=6)
+    monkeypatch.setattr("certsilo.passkeys.now", lambda: later)
+    r = browser.post(f"{PASSKEYS}/login", json={"credential": device.get(options)})
+    assert r.status_code == 401
+    assert reasons(db) == ["no valid challenge", "no valid challenge", "challenge expired"]
+
+
+def test_cloned_passkey_is_noticed(client, user, public_url):
+    login(client)
+    device = add_passkey(client, Authenticator(ORIGIN, counter=True))
+    assert login_passkey(device).status_code == 200
+    device.counter -= 1  # a copy that has not seen the last login
+    assert login_passkey(device).status_code == 401
+
+
+def test_disabled_user_cannot_use_passkey(client, user, db, public_url):
+    login(client)
+    device = add_passkey(client)
+    with db() as s:
+        s.execute(update(User).values(is_active=False))
+        s.commit()
+    assert login_passkey(device).status_code == 401
+    assert reasons(db) == ["user is disabled"]
+
+
+def test_failed_passkey_logins_are_throttled_per_ip(client, user, db, public_url, monkeypatch):
+    monkeypatch.setattr(SETTINGS, "login_max_failures_per_ip", 2)
+    login(client)
+    device = add_passkey(client)
+    stranger = Authenticator(ORIGIN)
+    codes = [login_passkey(stranger).status_code for _ in range(4)]
+    assert codes == [401, 401, 429, 429]
+    assert login_passkey(device).status_code == 429
+    assert len(_refusals(db)) == 1
+
+
+def test_adding_a_passkey_needs_the_password(client, user, db, public_url):
+    login(client)
+    url = f"{PASSKEYS}/options"
+    for _ in range(SETTINGS.login_max_failures):
+        r = client.post(url, json={"current_password": "wrong password!!"})
+        assert r.status_code == 400
+        assert "set-cookie" not in r.headers
+    assert client.post(url, json={"current_password": PASSWORD}).status_code == 429
+
+
+def test_add_passkey_rejects(client, user, db, public_url):
+    login(client)
+    device = Authenticator(ORIGIN, verifies_user=False)
+    options = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD}).json()
+    body = {"name": "x", "credential": device.create(options)}
+    assert client.post(PASSKEYS, json=body).status_code == 400
+    # The challenge belongs to the user who confirmed the password.
+    with db() as s:
+        auth.create_user(s, "bob", PASSWORD)
+        s.commit()
+    login(client, "bob")
+    body["credential"] = Authenticator(ORIGIN).create(options)
+    assert client.post(PASSKEYS, json=body).status_code == 400
+    assert client.get(PASSKEYS).json() == []
+    assert reasons(db) == ["verification failed", "no valid challenge"]
+
+
+def test_passkey_cannot_be_registered_twice(client, user, public_url):
+    login(client)
+    device = add_passkey(client)
+    options = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD}).json()
+    body = {"name": "again", "credential": device.create(options)}
+    assert client.post(PASSKEYS, json=body).status_code == 400
+    assert [p["name"] for p in client.get(PASSKEYS).json()] == ["Laptop"]
+
+
+def test_delete_passkey(client, user, db, public_url):
+    login(client)
+    device = add_passkey(client)
+    url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+    assert client.post(url, json={"current_password": "wrong password!!"}).status_code == 400
+    with db() as s:
+        auth.create_user(s, "bob", PASSWORD)
+        s.commit()
+    other = TestClient(app)
+    login(other, "bob")
+    assert other.post(url, json={"current_password": PASSWORD}).status_code == 404
+    assert client.post(url, json={"current_password": PASSWORD}).status_code == 204
+    assert client.get(PASSKEYS).json() == []
+    assert login_passkey(device).status_code == 401
+
+
+def test_deleting_a_passkey_signs_out_other_sessions(client, user, public_url):
+    login(client)
+    device = add_passkey(client)
+    thief = TestClient(app)
+    assert login_passkey(device, thief).status_code == 200
+    url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+    assert client.post(url, json={"current_password": PASSWORD}).status_code == 204
+    assert thief.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_passkey_changes_use_up_the_two_factor_code(client, user, clock, public_url):
+    secret, _ = enable_2fa(client, clock)
+    code = code_at(secret, clock.now)
+    add_passkey(client, code=code)
+    url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+
+    r = client.post(url, json={"current_password": PASSWORD})
+    assert (r.status_code, r.json()["detail"]) == (400, "two-factor code required")
+    for used_or_wrong in (code, "nope"):
+        r = client.post(url, json={"current_password": PASSWORD, "code": used_or_wrong})
+        assert r.status_code == 400
+    assert len(client.get(PASSKEYS).json()) == 1
+
+    clock.now += 30
+    body = {"current_password": PASSWORD, "code": code_at(secret, clock.now)}
+    assert client.post(url, json=body).status_code == 204
+
+
+def test_passkey_and_two_factor_changes_share_the_limit(client, user, public_url):
+    login(client)
+    add_passkey(client)
+    delete_url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+    urls = [delete_url, f"{PASSKEYS}/options", "/api/auth/two-factor/setup"]
+    for i in range(SETTINGS.login_max_failures):
+        r = client.post(urls[i % 3], json={"current_password": "wrong password!!"})
+        assert r.status_code == 400
+    for url in urls:
+        assert client.post(url, json={"current_password": PASSWORD}).status_code == 429
+    assert len(client.get(PASSKEYS).json()) == 1
+
+
+def test_only_expired_challenges_are_forgotten(client, user, db, public_url, monkeypatch):
+    def stored() -> set[str]:
+        with db() as s:
+            return set(s.scalars(select(UsedPasskeyChallenge.challenge_hash)))
+
+    login(client)
+    device = add_passkey(client)
+    first = stored()
+    assert len(first) == 1
+    login_passkey(device)
+    second = stored() - first
+    assert first < stored()
+    assert len(second) == 1
+    later = auth.now() + timedelta(minutes=6)
+    monkeypatch.setattr("certsilo.passkeys.now", lambda: later)
+    login_passkey(device)
+    assert len(stored()) == 1
+    assert not stored() & (first | second)
+
+
+def test_passkeys_need_a_public_url(client, user):
+    login(client)
+    assert client.get(f"{PASSKEYS}/config").json() == {"origin": None}
+    assert client.post(f"{PASSKEYS}/login/options").status_code == 409
+    r = client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD})
+    assert r.status_code == 409
+
+
+def test_passkey_settings_need_login(client, public_url):
+    assert client.get(f"{PASSKEYS}/config").json() == {"origin": ORIGIN}
+    assert client.get(PASSKEYS).status_code == 401
+    assert client.post(f"{PASSKEYS}/options", json={}).status_code == 401
+    assert client.post(PASSKEYS, json={}).status_code == 401
+    assert client.post(f"{PASSKEYS}/{uuid.uuid4()}/delete", json={}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("value", "origin"),
+    [
+        ("", None),
+        ("https://CertSilo.example.com/", "https://certsilo.example.com"),
+        ("https://certsilo.example.com:443", "https://certsilo.example.com"),
+        ("https://certsilo.example.com:8443", "https://certsilo.example.com:8443"),
+        ("https://bücher.example", "https://xn--bcher-kva.example"),
+        ("http://localhost:8080", "http://localhost:8080"),
+    ],
+)
+def test_public_url(value, origin):
+    assert Settings(encryption_key="x" * 16, public_url=value).public_url == origin
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "certsilo.example.com",
+        "http://certsilo.example.com",
+        "https://192.0.2.1",
+        "https://[2001:db8::1]",
+        "https://certsilo.example.com/app",
+        "https://user@certsilo.example.com",
+        "https://",
+        "https://certsilo.example.com:x",
+    ],
+)
+def test_public_url_rejects(value):
+    with pytest.raises(ValidationError):
+        Settings(encryption_key="x" * 16, public_url=value)

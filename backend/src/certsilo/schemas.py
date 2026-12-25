@@ -346,6 +346,32 @@ class RecoveryCodesOut(BaseModel):
     recovery_codes: list[str]
 
 
+class PasskeyConfigOut(BaseModel):
+    origin: str | None
+    """Where passkeys work, e.g. ``https://certsilo.example.com``; None: not available."""
+
+
+class PasskeyOut(ORM):
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class PasskeyConfirmation(PasswordConfirmation):
+    code: str | None = Field(default=None, max_length=64)
+    """TOTP or recovery code; required if the user has two-factor authentication."""
+
+
+class PasskeyLogin(BaseModel):
+    credential: dict[str, Any]
+    """JSON of the ``PublicKeyCredential`` from the browser."""
+
+
+class PasskeyCreate(PasskeyLogin):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 # --- Audit log -------------------------------------------------------------------
 
 

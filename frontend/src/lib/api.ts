@@ -17,7 +17,7 @@ export function onUnauthorized(handler: () => void) {
   unauthorizedHandler = handler
 }
 
-const AUTH_PROBES = new Set(['/api/auth/login', '/api/auth/me'])
+const AUTH_PROBES = new Set(['/api/auth/login', '/api/auth/me', '/api/auth/passkeys/login'])
 
 api.use({
   onResponse({ response, schemaPath }) {

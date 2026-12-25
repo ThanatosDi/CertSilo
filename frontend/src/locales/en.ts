@@ -46,6 +46,8 @@ export default {
     invalid: 'Wrong username or password',
     throttled: 'Too many failed logins. Try again later.',
     invalidCode: 'The code is wrong or was already used',
+    passkey: 'Sign in with a passkey',
+    invalidPasskey: 'The passkey was not accepted. It may have been removed from the account, or the request expired',
     back: 'Back',
   },
   password: {
@@ -89,6 +91,31 @@ export default {
     replaceDescription: 'All existing recovery codes stop working.',
     disable: 'Turn off two-factor authentication',
     disableDescription: 'Afterwards the password alone is enough to sign in.',
+  },
+  passkey: {
+    title: 'Passkeys',
+    description:
+      'Sign in with your fingerprint, face, device PIN or a security key, without username, password and code. Signing in with the password still works.',
+    none: 'No passkeys yet.',
+    add: 'Add passkey',
+    addDescription: 'Confirm that it is you, then follow the prompt of the browser.',
+    name: 'Name',
+    namePlaceholder: 'For example: office laptop',
+    continue: 'Continue',
+    waiting: 'Waiting for the browser…',
+    createdAt: 'Added: {time}',
+    lastUsedAt: 'Last used: {time}',
+    neverUsed: 'Never used',
+    deleteNamed: 'Delete passkey "{name}"',
+    deleteDescription:
+      'It can no longer be used to sign in, and your other devices are signed out. Remove it from your device or password manager yourself.',
+    notConfigured:
+      'An administrator has to set the environment variable CERTSILO_PUBLIC_URL before passkeys can be used.',
+    wrongOrigin: 'Passkeys can only be added and used at {origin}.',
+    unsupported: 'This browser does not support passkeys.',
+    cancelled: 'Cancelled or timed out; no passkey was used.',
+    alreadyAdded: 'This device or password manager already has a passkey for this account.',
+    failed: 'The browser could not complete the passkey request.',
   },
   confirmDelete: {
     submit: 'Delete',
@@ -322,6 +349,8 @@ export default {
         two_factor_enable: 'Turn on two-factor authentication',
         two_factor_disable: 'Turn off two-factor authentication',
         two_factor_recovery_codes: 'Create new recovery codes',
+        passkey_add: 'Add passkey',
+        passkey_delete: 'Delete passkey',
       },
       certificate: {
         create: 'Create certificate',
@@ -359,6 +388,7 @@ export default {
         disable: 'Disable user',
         enable: 'Enable user',
         disable_2fa: 'Turn off two-factor authentication',
+        delete_passkeys: 'Delete all passkeys',
       },
     },
   },

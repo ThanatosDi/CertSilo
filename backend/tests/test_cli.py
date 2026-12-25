@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from certsilo import auth, cli, two_factor
-from certsilo.models import AuditLog, Base, User, UserSession
+from certsilo.models import AuditLog, Base, Passkey, User, UserSession
 
 
 @pytest.fixture
@@ -89,3 +89,22 @@ def test_disable_2fa(db, monkeypatch):
         assert two_factor.recovery_codes_left(s, user) == 0
         assert s.scalar(select(UserSession.id)) is None
         assert s.scalars(select(AuditLog.action)).all()[-1] == "user.disable_2fa"
+
+
+def test_delete_passkeys(db, monkeypatch, capsys):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with pytest.raises(SystemExit, match="has no passkeys"):
+        run(monkeypatch, "user", "delete-passkeys", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        s.add(Passkey(user_id=user.id, name="x", credential_id=b"1", public_key=b"2", sign_count=0))
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "set-password", "bob", "--password-stdin", stdin="another password\n")
+    assert "1 passkey(s) can still sign in" in capsys.readouterr().out
+    run(monkeypatch, "user", "delete-passkeys", "bob")
+    with db() as s:
+        assert s.scalar(select(Passkey.id)) is None
+        assert s.scalar(select(UserSession.id)) is None
+        row = s.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()[-1]
+        assert (row.action, row.detail["count"]) == ("user.delete_passkeys", 1)

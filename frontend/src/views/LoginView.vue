@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { KeyRound } from '@lucide/vue'
+import { browserSupportsWebAuthn } from '@simplewebauthn/browser'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
@@ -8,6 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { t } from '@/i18n'
+import { api } from '@/lib/api'
+import { passkeyError } from '@/lib/passkeys'
 import { safeRedirect } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 
@@ -44,6 +48,30 @@ async function submit() {
     }
   } catch {
     error.value = t('common.offline')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** Only where the browser would offer them: passkeys are bound to one origin. */
+const passkeys = ref(false)
+onMounted(async () => {
+  if (!browserSupportsWebAuthn()) return
+  const { data } = await api
+    .GET('/api/auth/passkeys/config')
+    .catch(() => ({ data: undefined }))
+  passkeys.value = data?.origin === location.origin
+})
+
+async function usePasskey() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    error.value = (await auth.loginWithPasskey()) ?? ''
+    if (!error.value) await router.replace(safeRedirect(route.query.redirect))
+  } catch (e) {
+    error.value = passkeyError(e)
   } finally {
     busy.value = false
   }
@@ -93,6 +121,17 @@ function back() {
             :disabled="busy || (codeRequired && code.length < 6)"
           >
             {{ busy ? t('login.submitting') : t('login.submit') }}
+          </Button>
+          <Button
+            v-if="passkeys && !codeRequired"
+            type="button"
+            variant="outline"
+            class="w-full"
+            :disabled="busy"
+            @click="usePasskey"
+          >
+            <KeyRound />
+            {{ t('login.passkey') }}
           </Button>
           <Button
             v-if="codeRequired"

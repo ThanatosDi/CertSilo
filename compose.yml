@@ -49,6 +49,8 @@ services:
       CERTSILO_REDIS_URL: redis://redis:6379/0
       # Session cookie is HTTPS-only. Serve CertSilo behind a TLS-terminating proxy.
       CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-true}
+      # Needed for passkeys, e.g. https://certsilo.example.com
+      CERTSILO_PUBLIC_URL: ${CERTSILO_PUBLIC_URL:-}
     depends_on:
       db:
         condition: service_healthy

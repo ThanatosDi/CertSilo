@@ -30,7 +30,7 @@ docker compose up -d
 
 ```bash
 docker compose exec certsilo certsilo user create admin
-# 其他指令：certsilo user set-password | disable-2fa | disable | enable | list
+# 其他指令：certsilo user set-password | disable-2fa | delete-passkeys | disable | enable | list
 ```
 
 單一 image（根目錄 `Dockerfile`）：build 時編譯 Vue，FastAPI 在 `/` 提供 SPA、在 `/api` 提供 API，不使用 Nginx。需要 HTTPS 時請在前面自行放 TLS 終止的 proxy，並在 `certsilo` service 加 `command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy ip>"]`（`certsilo.serve` 會把參數轉給 uvicorn）。`compose.yml` 的 8080 只綁定 `127.0.0.1`，供同一台主機上的 proxy 使用；proxy 若是 container，請加入同一個 network 並連到 `certsilo:8000`；若在其他主機，請改綁內網 IP。
@@ -78,10 +78,15 @@ cd frontend && pnpm build
   - 手機與備用碼都遺失時，由管理員執行 `certsilo user disable-2fa <username>`，會同時登出該帳號的全部 session。
   - 密碼正確但驗證碼錯誤 5 次，該帳號 15 分鐘內不能再用驗證碼或備用碼登入，不分 IP；期間內登入成功不會重置次數。
   - 不是本人輸錯卻達到上限，表示密碼已外洩：由管理員執行 `certsilo user set-password <username>` 更換密碼，不必停用兩步驟驗證。先前的錯誤紀錄滿 15 分鐘後即可登入。
-  - 啟用、停用與重新產生備用碼時輸錯密碼或驗證碼，次數合併計算，同一帳號 15 分鐘內限 5 次，不分 IP。
+  - 啟用、停用、重新產生備用碼，以及新增、刪除 Passkey 時輸錯密碼或驗證碼，次數合併計算，同一帳號 15 分鐘內限 5 次，不分 IP。
 - **登入節流**：15 分鐘內，同一 IP 對同一帳號失敗 5 次，或同一 IP 累計失敗 20 次，即暫時拒絕（HTTP 429）。被拒絕的嘗試不計入次數，每個時段只記錄第一筆。變更密碼時輸錯目前密碼，同一 IP 對同一帳號也限制 5 次。反向 proxy 後方需讓 uvicorn 加 `--proxy-headers --forwarded-allow-ips=<proxy ip>`，否則所有人都會被當成 proxy 的 IP。
-- **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
-- **Audit log**：登入 / 登出 / 變更密碼、兩步驟驗證的設定、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。
+- **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health`、`/api/auth/login`、`/api/auth/logout`，以及 Passkey 登入用的 `/api/auth/passkeys/config`、`/api/auth/passkeys/login/options`、`/api/auth/passkeys/login`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
+- **Passkey**：選用，每個使用者在「帳號」頁面新增。登入頁按「使用 Passkey 登入」，不必輸入帳號與密碼。密碼登入仍可使用。
+  - 需設定 `CERTSILO_PUBLIC_URL`（使用者開啟 Web UI 的網址，例如 `https://certsilo.example.com`）。必須是 HTTPS 與網域名稱；只有 `localhost` 可用 HTTP，IP 位址不能使用。未設定時不提供 Passkey。
+  - Passkey 綁定該網域名稱：更換網域後，所有使用者都要重新新增。從其他網址開啟時，登入頁不顯示按鈕。
+  - 驗證器必須確認使用者（指紋、臉部、PIN），因此用 Passkey 登入不再要求兩步驟驗證碼。新增與刪除都要輸入目前密碼；已啟用兩步驟驗證時還要輸入驗證碼。
+  - 變更密碼不會移除 Passkey。懷疑帳號遭他人使用時，除了更換密碼，也要執行 `certsilo user delete-passkeys <username>`，會同時登出該帳號的全部 session。裝置遺失時，由本人在帳號頁面刪除該 Passkey，會同時登出其他裝置上的 session。
+- **Audit log**：登入 / 登出 / 變更密碼、兩步驟驗證與 Passkey 的設定、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。
 
 ## 測試簽發、編輯、撤銷與刪除
 

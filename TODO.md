@@ -15,6 +15,11 @@
 - [ ] Redis 密碼（`compose.yml`）：目前無驗證，但沒有對外開放 port
   - 不要用 `sh -c "exec redis-server ..."`：會跳過官方 entrypoint 的降權，以 root 執行。先寫入含 `requirepass` 的設定檔，再 `exec docker-entrypoint.sh redis-server <設定檔>`
   - healthcheck 不能只用 `redis-cli ping`：未驗證時 exit code 仍是 0
+- [ ] PostgreSQL CI：目前 PR 不會自動跑測試，並行與 migration 測試也不在 repo 內
+  - 後端測試用 SQLite，`FOR UPDATE` 無效，只能驗證呼叫順序
+  - 並行測試：啟用兩步驟驗證、同一驗證碼、同一備用碼、登入驗證碼的次數上限
+  - migration 測試：upgrade / downgrade，以及 model 與 migration 一致
+- [ ] `certsilo user disable-2fa` 清除未完成的設定：只做過設定、尚未啟用的帳號，目前會回報未啟用並結束，留下加密過的金鑰（不影響登入，重新設定時會覆蓋）
 
 ## 待驗證（需真實帳號）
 

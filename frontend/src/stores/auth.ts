@@ -1,3 +1,7 @@
+import {
+  startAuthentication,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
@@ -40,6 +44,22 @@ export const useAuthStore = defineStore('auth', () => {
     return null
   }
 
+  /** Returns an error message, or null on success. Throws if the browser prompt is cancelled. */
+  async function loginWithPasskey(): Promise<string | null> {
+    const options = await api.POST('/api/auth/passkeys/login/options')
+    if (!options.data) return errorMessage(options.error)
+    const credential = await startAuthentication({
+      optionsJSON: options.data as unknown as PublicKeyCredentialRequestOptionsJSON,
+    })
+    const { data, response } = await api.POST('/api/auth/passkeys/login', {
+      body: { credential: { ...credential } },
+    })
+    if (!data) return response.status === 429 ? t('login.throttled') : t('login.invalidPasskey')
+    user.value = data
+    checked.value = true
+    return null
+  }
+
   async function logout() {
     await api.POST('/api/auth/logout')
     clear()
@@ -51,5 +71,5 @@ export const useAuthStore = defineStore('auth', () => {
     checked.value = true
   }
 
-  return { user, checked, fetchMe, login, logout, clear }
+  return { user, checked, fetchMe, login, loginWithPasskey, logout, clear }
 })

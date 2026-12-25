@@ -1,4 +1,4 @@
-"""Admin CLI: ``certsilo user create|set-password|disable-2fa|disable|enable|list``.
+"""Admin CLI: ``certsilo user create|set-password|disable-2fa|delete-passkeys|disable|enable|list``.
 
 In Docker: ``docker compose exec certsilo certsilo user create admin``.
 Passwords are read from a TTY prompt, or from stdin with ``--password-stdin``;
@@ -13,7 +13,7 @@ import sys
 
 from sqlalchemy import select
 
-from certsilo import auth, two_factor
+from certsilo import auth, passkeys, two_factor
 from certsilo.audit import CLI, Auditor
 from certsilo.config import get_settings
 from certsilo.db import SessionLocal
@@ -69,6 +69,11 @@ def cmd_set_password(args: argparse.Namespace) -> None:
         )
         session.commit()
         print(f"password updated for {user.username!r}; all of its sessions were signed out")
+        if count := len(passkeys.list_passkeys(session, user)):
+            print(
+                f"{count} passkey(s) can still sign in; if someone else had access, "
+                f"also run: certsilo user delete-passkeys {user.username}"
+            )
 
 
 def cmd_disable_2fa(args: argparse.Namespace) -> None:
@@ -88,6 +93,25 @@ def cmd_disable_2fa(args: argparse.Namespace) -> None:
         print(
             f"two-factor authentication disabled for {user.username!r}; "
             "all of its sessions were signed out"
+        )
+
+
+def cmd_delete_passkeys(args: argparse.Namespace) -> None:
+    with SessionLocal() as session:
+        user = _get_user(session, args.username)
+        count = passkeys.delete_all(session, user)
+        if not count:
+            raise SystemExit(f"error: {user.username!r} has no passkeys")
+        auth.revoke_user_sessions(session, user)
+        Auditor(session=session, actor_name=CLI).record(
+            "user.delete_passkeys",
+            target_type="user",
+            target_id=user.id,
+            detail={"username": user.username, "count": count},
+        )
+        session.commit()
+        print(
+            f"{count} passkey(s) of {user.username!r} deleted; all of its sessions were signed out"
         )
 
 
@@ -137,6 +161,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("username")
     p.set_defaults(func=cmd_disable_2fa)
+
+    p = user.add_parser("delete-passkeys", help="delete all passkeys, e.g. for a lost device")
+    p.add_argument("username")
+    p.set_defaults(func=cmd_delete_passkeys)
 
     p = user.add_parser("disable", help="disable a user and sign it out")
     p.add_argument("username")
