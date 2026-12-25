@@ -13,14 +13,18 @@ import {
   ComboboxViewport,
 } from 'reka-ui'
 
-import type { Schemas } from '@/lib/api'
-
-const props = defineProps<{ id?: string; options: Schemas['LegoProviderOut'][] }>()
-/** lego provider code, e.g. "cloudflare". */
+/** A select with a search box. ``hint`` is shown on the right and can be searched for too. */
+const props = defineProps<{
+  id?: string
+  options: { value: string; label: string; hint?: string }[]
+  placeholder: string
+  toggleLabel: string
+  emptyText: string
+}>()
 const model = defineModel<string>({ required: true })
 
-function displayName(code: string) {
-  return props.options.find((o) => o.code === code)?.name ?? code
+function displayName(value: string) {
+  return props.options.find((o) => o.value === value)?.label ?? value
 }
 
 function selectText(event: FocusEvent) {
@@ -37,14 +41,14 @@ function selectText(event: FocusEvent) {
       <ComboboxInput
         :id="id"
         :display-value="displayName"
-        placeholder="搜尋，例如 Cloudflare"
+        :placeholder="placeholder"
         class="h-full w-full min-w-0 bg-transparent pl-2.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
         @focus="selectText"
       />
       <ComboboxTrigger
         type="button"
         tabindex="-1"
-        aria-label="顯示所有 DNS 提供者"
+        :aria-label="toggleLabel"
         class="flex h-full shrink-0 items-center px-2 text-muted-foreground outline-none"
       >
         <ChevronDownIcon class="size-4" />
@@ -60,17 +64,17 @@ function selectText(event: FocusEvent) {
       >
         <ComboboxViewport class="max-h-72 overflow-y-auto p-1">
           <ComboboxEmpty class="py-4 text-center text-sm text-muted-foreground">
-            找不到符合的 DNS 提供者
+            {{ emptyText }}
           </ComboboxEmpty>
           <ComboboxItem
             v-for="o in options"
-            :key="o.code"
-            :value="o.code"
-            :text-value="`${o.name} ${o.code}`"
+            :key="o.value"
+            :value="o.value"
+            :text-value="`${o.label} ${o.hint ?? ''}`"
             class="flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-sm outline-hidden select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
           >
-            <span class="truncate">{{ o.name }}</span>
-            <span class="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{{ o.code }}</span>
+            <span class="truncate">{{ o.label }}</span>
+            <span class="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{{ o.hint }}</span>
             <span class="flex size-4 shrink-0 items-center justify-center">
               <ComboboxItemIndicator><CheckIcon class="size-4" /></ComboboxItemIndicator>
             </span>

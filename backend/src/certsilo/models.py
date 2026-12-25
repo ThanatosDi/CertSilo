@@ -26,7 +26,7 @@ class TimestampMixin:
 
 
 class SystemSetting(Base):
-    """Key/value store. Holds ``kdf`` (install salt + Argon2 params) and ``key_check``."""
+    """Key/value store: ``kdf`` (install salt + Argon2 params), ``key_check``, ``general``."""
 
     __tablename__ = "system_settings"
 

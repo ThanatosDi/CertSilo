@@ -1,4 +1,4 @@
-"""Celery tasks. Task args are IDs only — never secrets (they sit in Redis)."""
+"""Celery tasks. Task args never contain secrets (they sit in Redis)."""
 
 import logging
 import tempfile
@@ -12,6 +12,7 @@ from certsilo.audit import SYSTEM, Auditor
 from certsilo.config import get_settings
 from certsilo.crypto import DecryptionError, context_for, get_cipher
 from certsilo.db import SessionLocal
+from certsilo.general_settings import load_general_settings
 from certsilo.lego.providers import InvalidProviderConfig, ProviderListError, check_config
 from certsilo.lego.runner import (
     LegoRunRequest,
@@ -68,7 +69,7 @@ def _notify(session, event: Event, cert_id: uuid.UUID) -> None:
         if cert is None:  # deleted meanwhile
             return
         # Written now: the certificate may have changed by the time of a retry.
-        title, body = certificate_message(event, cert)
+        title, body = certificate_message(event, cert, load_general_settings(session))
         channels = session.scalars(
             select(NotificationChannel).where(NotificationChannel.enabled.is_(True))
         ).all()

@@ -82,6 +82,16 @@ cd frontend && pnpm build
 - **刪除 DNS Provider**：使用它的憑證會保留，但無法再續期，每日掃描也會跳過；編輯憑證改選其他 provider 即可恢復。
 - **刪除憑證**：同時刪除磁碟上的憑證與私鑰，不會向 CA 撤銷。簽發進行中時拒絕刪除。
 
+## 一般設定
+
+系統設定 → 一般（`/settings/general`）。套用到整個系統，所有使用者共用，存在 DB。
+
+- **語言**：繁體中文或英文，用於介面與通知。伺服器與 lego 的錯誤訊息維持英文。登入前無法讀取設定，登入頁使用這個瀏覽器上次的語言。
+- **時區**：時間一律以 UTC 儲存，API 也回傳 UTC，前端顯示時才轉換。未設定時跟隨瀏覽器，通知中的日期則使用 UTC。每日掃描時間 `CERTSILO_RENEW_SCAN_HOUR` 不受影響，固定為 UTC。
+- **時間格式**：介面使用 12 小時制（預設）或 24 小時制。通知只含日期，不受影響。
+
+新增介面文字時，`frontend/src/locales/` 的兩個語系檔都要加；缺少或打錯的 key 會在型別檢查時報錯。
+
 ## 通知
 
 系統設定 → 通知（`/settings/notifications`）。使用 [Apprise](https://github.com/caronc/apprise) 發送，每個管道填一個 [Apprise URL](https://github.com/caronc/apprise/wiki)（Discord、Slack、Telegram、Email、ntfy、Webhook 等）。
@@ -146,6 +156,7 @@ backend/
     serve.py        單一 container 的啟動程式（API + worker + beat）
     worker/         Celery app + tasks（簽發 / 續期 / 每日掃描）
     notifications.py  以 Apprise 發送通知
+    general_settings.py  一般設定（語言、時區、時間格式）
     crypto.py       Argon2id + HKDF + Fernet
     bootstrap.py    啟動時導出 root key 並驗證
     spa.py          提供編譯後的 Vue SPA（CERTSILO_STATIC_DIR，未知路徑回 index.html）
@@ -153,7 +164,8 @@ backend/
   migrations/       Alembic
   tests/
 frontend/
-  src/views/        憑證 · DNS Providers · ACME 帳號 · 系統設定（Secret Managers · 通知 · Audit log · 系統總覽）
+  src/views/        憑證 · DNS Providers · ACME 帳號 · 系統設定（一般 · Secret Managers · 通知 · Audit log · 系統總覽）
+  src/locales/      介面文字（zh-TW · en）
   src/lib/api.ts    openapi-fetch client（型別由後端 OpenAPI 產生）
 ```
 

@@ -7,13 +7,12 @@ export const SERVERS = [
   { value: 'letsencrypt', label: "Let's Encrypt" },
   { value: 'zerossl', label: 'ZeroSSL' },
   { value: 'googletrust', label: 'Google Trust Services' },
-  { value: 'sslcomecc', label: 'SSL.com（ECC）' },
-  { value: 'sslcomrsa', label: 'SSL.com（RSA）' },
+  { value: 'sslcomecc', label: 'SSL.com (ECC)' },
+  { value: 'sslcomrsa', label: 'SSL.com (RSA)' },
   { value: 'sectigo', label: 'Sectigo' },
   { value: 'digicert', label: 'DigiCert' },
   { value: 'globalsign', label: 'GlobalSign' },
   { value: 'actalis', label: 'Actalis' },
-  { value: CUSTOM_SERVER, label: '自訂 ACME directory URL' },
 ]
 
 export function serverLabel(server: string) {

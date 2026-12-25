@@ -19,53 +19,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { t, tOptional } from '@/i18n'
 import { api, type Schemas } from '@/lib/api'
+import { useSettingsStore } from '@/stores/settings'
 
 const PAGE_SIZE = 50
 const ALL = 'all'
 
-const categories = [
-  { value: ALL, label: '全部動作' },
-  { value: 'auth.', label: '登入 / 帳號' },
-  { value: 'certificate.', label: '憑證' },
-  { value: 'acme_account.', label: 'ACME account' },
-  { value: 'dns_provider.', label: 'DNS Provider' },
-  { value: 'secret_manager.', label: 'Secret Manager' },
-  { value: 'notification_channel.', label: '通知' },
-  { value: 'user.', label: '使用者（CLI）' },
-]
+const CATEGORIES = [
+  'auth',
+  'certificate',
+  'acme_account',
+  'dns_provider',
+  'secret_manager',
+  'notification_channel',
+  'settings',
+  'user',
+] as const
 
-const actionLabels: Record<string, string> = {
-  'auth.login': '登入',
-  'auth.logout': '登出',
-  'auth.password_change': '變更密碼',
-  'certificate.create': '新增憑證',
-  'certificate.update': '編輯憑證',
-  'certificate.delete': '刪除憑證',
-  'certificate.renew_request': '要求續期',
-  'certificate.dry_run_request': '要求測試簽發',
-  'certificate.dry_run': '測試簽發',
-  'certificate.issue': '簽發 / 續期',
-  'acme_account.create': '新增 ACME account',
-  'acme_account.delete': '刪除 ACME 帳號',
-  'dns_provider.create': '新增 DNS Provider',
-  'dns_provider.update': '編輯 DNS Provider',
-  'dns_provider.delete': '刪除 DNS Provider',
-  'secret_manager.create': '新增 Secret Manager',
-  'secret_manager.update': '修改 Secret Manager',
-  'secret_manager.test': '測試 Secret Manager',
-  'secret_manager.delete': '刪除 Secret Manager',
-  'notification_channel.create': '新增通知管道',
-  'notification_channel.update': '編輯通知管道',
-  'notification_channel.test': '測試通知',
-  'notification_channel.delete': '刪除通知管道',
-  'audit.purge': '清理過期 Audit log',
-  'user.create': '建立使用者',
-  'user.set_password': '重設密碼',
-  'user.disable': '停用使用者',
-  'user.enable': '啟用使用者',
-}
-
+const { formatDateTime } = useSettingsStore()
 const items = ref<Schemas['AuditLogOut'][]>([])
 const total = ref(0)
 const page = ref(0)
@@ -101,10 +73,6 @@ function applyFilters() {
 watch(() => [filters.value.action, filters.value.result], applyFilters)
 watch(page, load)
 
-function formatTime(value: string) {
-  return new Date(value).toLocaleString()
-}
-
 function formatDetail(detail: Record<string, unknown>) {
   const entries = Object.entries(detail)
   if (!entries.length) return '—'
@@ -119,9 +87,9 @@ onMounted(load)
 <template>
   <div class="space-y-6">
     <div>
-      <h2 class="text-lg font-semibold">Audit log</h2>
+      <h2 class="text-lg font-semibold">{{ t('settings.auditLog') }}</h2>
       <p class="text-sm text-muted-foreground">
-        登入、設定變更與憑證簽發的紀錄。不記錄任何密鑰或密碼內容。
+        {{ t('audit.description') }}
       </p>
     </div>
 
@@ -129,44 +97,45 @@ onMounted(load)
       <Select v-model="filters.action">
         <SelectTrigger class="w-48"><SelectValue /></SelectTrigger>
         <SelectContent>
-          <SelectItem v-for="c in categories" :key="c.value" :value="c.value">
-            {{ c.label }}
+          <SelectItem :value="ALL">{{ t('audit.allActions') }}</SelectItem>
+          <SelectItem v-for="c in CATEGORIES" :key="c" :value="`${c}.`">
+            {{ t(`audit.categories.${c}`) }}
           </SelectItem>
         </SelectContent>
       </Select>
       <Select v-model="filters.result">
-        <SelectTrigger class="w-32"><SelectValue /></SelectTrigger>
+        <SelectTrigger class="w-36"><SelectValue /></SelectTrigger>
         <SelectContent>
-          <SelectItem :value="ALL">全部結果</SelectItem>
-          <SelectItem value="ok">成功</SelectItem>
-          <SelectItem value="failed">失敗</SelectItem>
+          <SelectItem :value="ALL">{{ t('audit.allResults') }}</SelectItem>
+          <SelectItem value="ok">{{ t('common.success') }}</SelectItem>
+          <SelectItem value="failed">{{ t('common.failed') }}</SelectItem>
         </SelectContent>
       </Select>
-      <Input v-model="filters.actor" class="w-48" placeholder="操作者（Enter 套用）" />
-      <span class="ml-auto text-sm text-muted-foreground">共 {{ total }} 筆</span>
+      <Input v-model="filters.actor" class="w-48" :placeholder="t('audit.actorPlaceholder')" />
+      <span class="ml-auto text-sm text-muted-foreground">{{ t('audit.total', { count: total }) }}</span>
     </form>
 
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead class="w-44">時間</TableHead>
-          <TableHead>操作者</TableHead>
-          <TableHead>動作</TableHead>
-          <TableHead>結果</TableHead>
-          <TableHead>內容</TableHead>
+          <TableHead class="w-44">{{ t('audit.time') }}</TableHead>
+          <TableHead>{{ t('audit.actor') }}</TableHead>
+          <TableHead>{{ t('audit.action') }}</TableHead>
+          <TableHead>{{ t('audit.result') }}</TableHead>
+          <TableHead>{{ t('audit.detail') }}</TableHead>
           <TableHead>IP</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         <TableRow v-for="row in items" :key="row.id">
-          <TableCell class="whitespace-nowrap text-sm">{{ formatTime(row.created_at) }}</TableCell>
+          <TableCell class="whitespace-nowrap text-sm">{{ formatDateTime(row.created_at) }}</TableCell>
           <TableCell class="font-medium">{{ row.actor }}</TableCell>
           <TableCell>
-            <span :title="row.action">{{ actionLabels[row.action] ?? row.action }}</span>
+            <span :title="row.action">{{ tOptional(`audit.actions.${row.action}`) ?? row.action }}</span>
           </TableCell>
           <TableCell>
             <Badge :variant="row.success ? 'secondary' : 'destructive'">
-              {{ row.success ? '成功' : '失敗' }}
+              {{ row.success ? t('common.success') : t('common.failed') }}
             </Badge>
           </TableCell>
           <TableCell
@@ -178,16 +147,16 @@ onMounted(load)
           <TableCell class="font-mono text-xs">{{ row.ip ?? '—' }}</TableCell>
         </TableRow>
         <TableRow v-if="!items.length && !loading">
-          <TableCell colspan="6" class="text-center text-muted-foreground">沒有紀錄</TableCell>
+          <TableCell colspan="6" class="text-center text-muted-foreground">{{ t('audit.empty') }}</TableCell>
         </TableRow>
       </TableBody>
     </Table>
 
     <div v-if="pageCount > 1" class="flex items-center justify-end gap-2">
-      <Button size="sm" variant="outline" :disabled="page === 0" @click="page--">上一頁</Button>
+      <Button size="sm" variant="outline" :disabled="page === 0" @click="page--">{{ t('audit.previous') }}</Button>
       <span class="text-sm text-muted-foreground">{{ page + 1 }} / {{ pageCount }}</span>
       <Button size="sm" variant="outline" :disabled="page + 1 >= pageCount" @click="page++">
-        下一頁
+        {{ t('audit.next') }}
       </Button>
     </div>
   </div>

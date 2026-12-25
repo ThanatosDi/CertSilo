@@ -1,5 +1,7 @@
 import createClient from 'openapi-fetch'
 
+import { t } from '@/i18n'
+
 import type { components, paths } from './api-schema'
 
 // Types are generated from the backend: `pnpm gen:api` (backend must be running).
@@ -30,5 +32,5 @@ export function errorMessage(error: unknown): string {
   if (Array.isArray(detail)) {
     return detail.map((d) => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg}`).join('; ')
   }
-  return 'Request failed'
+  return t('common.requestFailed')
 }

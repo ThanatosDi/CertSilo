@@ -13,11 +13,37 @@ from urllib.parse import quote, unquote
 import apprise
 
 from certsilo.crypto import Cipher, context_for
+from certsilo.general_settings import GeneralSettings
 from certsilo.models import Certificate, NotificationChannel
 
 TABLE = "notification_channels"
 SEND_TIMEOUT_SECONDS = 30
 MAX_ERROR_LENGTH = 500
+
+_TEXTS = {
+    "zh-TW": {
+        "failed": "憑證簽發 / 續期失敗：{name}",
+        "issued": "憑證已簽發 / 續期：{name}",
+        "name": "憑證：{name}",
+        "domains": "網域：{domains}",
+        "expires": "到期日：{date}（{timezone}）",
+        "reason": "原因：{reason}",
+        "unknown": "不明",
+        "test_title": "測試通知",
+        "test_body": "收到這則訊息代表通知設定正確。",
+    },
+    "en": {
+        "failed": "Certificate issuance / renewal failed: {name}",
+        "issued": "Certificate issued / renewed: {name}",
+        "name": "Certificate: {name}",
+        "domains": "Domains: {domains}",
+        "expires": "Expires: {date} ({timezone})",
+        "reason": "Reason: {reason}",
+        "unknown": "unknown",
+        "test_title": "Test notification",
+        "test_body": "If you received this message, the notification settings are correct.",
+    },
+}
 
 # Several services take ``?template=<path>`` or key files. Without this, a channel could read
 # files of this server (ACME account keys, ...) and send them out. http(s) sources still work.
@@ -104,11 +130,25 @@ def decrypt_url(cipher: Cipher, channel: NotificationChannel) -> str:
     return cipher.decrypt(channel.url_ciphertext, context_for(TABLE, channel.id, "url"))
 
 
-def certificate_message(event: Event, cert: Certificate) -> tuple[str, str]:
-    lines = [f"憑證：{cert.name}", f"網域：{', '.join(cert.domains)}"]
+def certificate_message(
+    event: Event, cert: Certificate, general: GeneralSettings
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    lines = [
+        texts["name"].format(name=cert.name),
+        texts["domains"].format(domains=", ".join(cert.domains)),
+    ]
     if cert.not_after:
-        lines.append(f"到期日：{cert.not_after:%Y-%m-%d}（UTC）")
+        date = f"{cert.not_after.astimezone(general.tzinfo):%Y-%m-%d}"
+        lines.append(texts["expires"].format(date=date, timezone=general.timezone or "UTC"))
+    title = texts["issued"]
     if event == Event.CERTIFICATE_FAILED:
-        lines.append(f"原因：{(cert.last_error or '不明')[:MAX_ERROR_LENGTH]}")
-        return f"[CertSilo] 憑證簽發 / 續期失敗：{cert.name}", "\n".join(lines)
-    return f"[CertSilo] 憑證已簽發 / 續期：{cert.name}", "\n".join(lines)
+        title = texts["failed"]
+        reason = (cert.last_error or texts["unknown"])[:MAX_ERROR_LENGTH]
+        lines.append(texts["reason"].format(reason=reason))
+    return f"[CertSilo] {title.format(name=cert.name)}", "\n".join(lines)
+
+
+def test_message(general: GeneralSettings) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    return f"[CertSilo] {texts['test_title']}", texts["test_body"]
