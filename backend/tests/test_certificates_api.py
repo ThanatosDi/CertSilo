@@ -1,5 +1,5 @@
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -525,6 +525,17 @@ def test_reissue_deletes_files_left_by_the_revocation(ctx):
     assert ctx.client.post(f"{url}/renew").status_code == 202
     assert list(directory.iterdir()) == []
     assert ctx.client.get("/api/certificates").json()[0]["last_error"] is None
+
+
+def test_reissue_waits_for_the_revocation_to_finish(ctx, monkeypatch):
+    _, url = _issued(ctx, status=CertificateStatus.REVOKED)
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+    monkeypatch.setattr(
+        "certsilo.api.certificates.issuance_lock", lambda *_args: nullcontext(False)
+    )
+    assert ctx.client.post(f"{url}/renew").status_code == 409
+    assert ctx.queued == [] and len(list(directory.iterdir())) == 3
+    assert ctx.client.get("/api/certificates").json()[0]["status"] == "revoked"
 
 
 def test_failed_revocation_changes_nothing(ctx, revoked):

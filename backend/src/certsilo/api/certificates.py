@@ -337,6 +337,30 @@ def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
     return {"task_id": dry_run_certificate.delay(str(cert_id)).id}
 
 
+def _reset_revoked(session: SessionDep, settings: Settings, cert: Certificate) -> None:
+    """Make a revoked certificate ready to be issued again."""
+    # The revocation may still be deleting files; the new task would be skipped meanwhile.
+    with issuance_lock(session.get_bind(), cert.id) as locked:
+        if not locked:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "the certificate is being revoked or issued; try again"
+            )
+        session.refresh(cert)
+        if cert.status != CertificateStatus.REVOKED:  # requested again by someone else
+            return
+        # Any that revoking could not delete: lego would take them for the current certificate.
+        try:
+            remove_certificate_files_everywhere(settings, cert.name)
+        except OSError as exc:
+            log.exception("could not delete the files of revoked certificate %s", cert.id)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                f"the files of the revoked certificate could not be deleted: {exc.strerror}",
+            ) from exc
+        cert.status, cert.not_after, cert.last_error = CertificateStatus.PENDING, None, None
+        session.commit()
+
+
 @router.post("/certificates/{cert_id}/renew", status_code=status.HTTP_202_ACCEPTED)
 def renew_certificate(
     cert_id: uuid.UUID,
@@ -347,17 +371,8 @@ def renew_certificate(
 ):
     cert = _renewable(session, cert_id)
     if cert.status == CertificateStatus.REVOKED:
-        # Any that revoking could not delete: lego would take them for the current certificate.
-        try:
-            remove_certificate_files_everywhere(settings, cert.name)
-        except OSError as exc:
-            log.exception("could not delete the files of revoked certificate %s", cert_id)
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                f"the files of the revoked certificate could not be deleted: {exc.strerror}",
-            ) from exc
-        cert.not_after = cert.last_error = None
-    if cert.status in (CertificateStatus.DRAFT, CertificateStatus.REVOKED):
+        _reset_revoked(session, settings, cert)
+    elif cert.status == CertificateStatus.DRAFT:
         cert.status = CertificateStatus.PENDING
         session.commit()  # before the task starts, so it cannot overwrite the task's result
     task = obtain_certificate.delay(str(cert_id), force=force)
