@@ -80,6 +80,26 @@ def remove_certificate_files(settings: Settings, account_id: str, cert_name: str
         (directory / f"{cert_name}{suffix}").unlink(missing_ok=True)
 
 
+def remove_certificate_files_everywhere(
+    settings: Settings, cert_name: str, *, except_account: str | None = None
+) -> None:
+    """Also covers accounts the certificate used before its ACME account was changed."""
+    if not settings.lego_path.is_dir():
+        return
+    for directory in settings.lego_path.iterdir():
+        if directory.is_dir() and directory.name != except_account:
+            remove_certificate_files(settings, directory.name, cert_name)
+
+
+def issued_key_type(settings: Settings, account_id: str, cert_name: str) -> str | None:
+    """Key type of the certificate on disk; None if there is none or lego did not record it."""
+    file = certificate_file(settings, account_id, cert_name).with_name(f"{cert_name}.json")
+    try:
+        return json.loads(file.read_bytes()).get("keyType")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def build_command(settings: Settings, req: LegoRunRequest) -> list[str]:
     cmd = [
         settings.lego_bin,
@@ -92,13 +112,16 @@ def build_command(settings: Settings, req: LegoRunRequest) -> list[str]:
         "--key-type", req.key_type,
         "--dns", req.dns_provider,
         "--log.format", "json",
+        # Without it, lego keeps the domains of the current certificate that are not listed.
+        "--force-cert-domains",
     ]  # fmt: skip
     for domain in req.domains:
         cmd += ["--domains", domain]
     if req.eab_kid:
         cmd += ["--eab", "--eab.kid", req.eab_kid]  # HMAC goes via LEGO_EAB_HMAC env
     if req.renew_force:
-        cmd.append("--renew-force")
+        # Someone is waiting for it, so without lego's random delay of up to 8 minutes.
+        cmd += ["--renew-force", "--no-random-sleep"]
     cmd += req.extra_args
     return cmd
 

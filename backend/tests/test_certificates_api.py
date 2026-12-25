@@ -1,4 +1,5 @@
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -308,3 +309,139 @@ def test_redirecting_stored_credentials_requires_entering_them_again(ctx):
     # Harmless changes still keep stored values.
     kept = {"CF_DNS_API_TOKEN": None, "CLOUDFLARE_BASE_URL": None}
     assert _edit(**kept, CLOUDFLARE_TTL="300").status_code == 200
+
+
+def _issued(ctx, **changes):
+    """A certificate that has been issued, without the task that did it."""
+    cert = _create(ctx).json()
+    ctx.queued.clear()
+    row = ctx.session.get(Certificate, uuid.UUID(cert["id"]))
+    row.status = CertificateStatus.VALID
+    for name, value in changes.items():
+        setattr(row, name, value)
+    ctx.session.commit()
+    return row, f"/api/certificates/{cert['id']}"
+
+
+def _account(ctx):
+    body = {"email": "new@example.com", "server": "zerossl"}
+    return ctx.client.post("/api/acme-accounts", json=body).json()["id"]
+
+
+def test_edit_reissues(ctx):
+    row, url = _issued(ctx, dry_run_status="passed", last_error="old")
+    account = _account(ctx)
+    body = {
+        "domains": ["Example.com", "www.example.com"],
+        "key_type": "RSA2048",
+        "acme_account_id": account,
+    }
+    response = ctx.client.patch(url, json=body)
+    assert response.status_code == 200
+    after = response.json()
+    assert after["domains"] == ["example.com", "www.example.com"]
+    assert (after["key_type"], after["acme_account_id"]) == ("RSA2048", account)
+    assert (after["status"], after["last_error"]) == ("pending", None)
+    assert after["dry_run_status"] is None
+    assert after["dns_provider_id"] == ctx.body["dns_provider_id"]  # left out: unchanged
+    assert ctx.queued == [(str(row.id),)]
+    log = ctx.session.scalars(select(AuditLog).where(AuditLog.action == "certificate.update")).one()
+    assert log.detail == {
+        "name": "example.com",
+        "domains": ["example.com", "www.example.com"],
+        "key_type": "RSA2048",
+        "acme_account": {"email": "new@example.com", "server": "zerossl"},
+        "reissue": True,
+    }
+
+
+@pytest.mark.parametrize("domains", [None, ["*.example.com", "example.com"]])
+def test_edit_without_effect_on_the_certificate_does_not_reissue(ctx, domains):
+    _, url = _issued(ctx)
+    response = ctx.client.patch(url, json={"domains": domains, "key_type": "EC384"})
+    assert (response.status_code, response.json()["status"]) == (200, "valid")
+    assert ctx.queued == []
+
+
+def test_edit_draft_does_not_issue(ctx):
+    _, url = _issued(ctx, status=CertificateStatus.DRAFT)
+    assert ctx.client.patch(url, json={"key_type": "EC256"}).json()["status"] == "draft"
+    assert ctx.queued == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"domains": []},
+        {"domains": ["bad domain"]},
+        {"key_type": "RSA1024"},
+        {"acme_account_id": str(uuid.uuid4())},
+    ],
+)
+def test_invalid_edit(ctx, body):
+    _, url = _issued(ctx)
+    assert ctx.client.patch(url, json=body).status_code == 422
+    assert ctx.queued == []
+
+
+def test_edit_needs_a_dns_provider_to_reissue(ctx):
+    _, url = _issued(ctx, dns_provider_id=None)
+    assert ctx.client.patch(url, json={"key_type": "EC256"}).status_code == 409
+    ctx.session.rollback()
+    body = {"key_type": "EC256", "dns_provider_id": ctx.body["dns_provider_id"]}
+    assert ctx.client.patch(url, json=body).status_code == 200
+
+
+def test_edit_refused_while_issuing(ctx, monkeypatch):
+    _, url = _issued(ctx, status=CertificateStatus.PENDING)
+    assert ctx.client.patch(url, json={"key_type": "EC256"}).status_code == 409
+
+    # A scheduled renewal does not set the status, but holds the lock.
+    _, url = _issued_again(ctx)
+
+    @contextmanager
+    def _taken(*_args):
+        yield False
+
+    monkeypatch.setattr("certsilo.api.certificates.issuance_lock", _taken)
+    assert ctx.client.patch(url, json={"key_type": "EC256"}).status_code == 409
+    assert ctx.queued == []
+
+
+def _issued_again(ctx):
+    ctx.body["name"] = "second.example.com"
+    return _issued(ctx)
+
+
+def test_files_under_the_previous_account(ctx):
+    old = ctx.body["acme_account_id"]
+    row, url = _issued(ctx)
+    directory = ctx.lego / old / "certificates"
+    directory.mkdir(parents=True)
+    (directory / "example.com.crt").touch()
+    (directory / "example.com.key").touch()
+    assert ctx.client.patch(url, json={"acme_account_id": _account(ctx)}).status_code == 200
+
+    # They are still the current certificate, so the account cannot go yet.
+    response = ctx.client.delete(f"/api/acme-accounts/{old}")
+    assert response.status_code == 409 and "example.com" in response.json()["detail"]
+
+    row.status = CertificateStatus.FAILED
+    ctx.session.commit()
+    assert ctx.client.delete(url).status_code == 204
+    assert list(directory.iterdir()) == []
+    assert ctx.client.delete(f"/api/acme-accounts/{old}").status_code == 204
+
+
+def test_edit_when_the_task_cannot_be_queued(ctx, monkeypatch):
+    def _down(*_args):
+        raise RuntimeError("redis is down")
+
+    _, url = _issued(ctx)
+    monkeypatch.setattr("certsilo.api.certificates.obtain_certificate.delay", _down)
+    response = ctx.client.patch(url, json={"key_type": "EC256"})
+    assert response.status_code == 200
+    after = response.json()
+    # Not pending: the daily scan would skip it.
+    assert (after["status"], after["key_type"]) == ("failed", "EC256")
+    assert "could not queue" in after["last_error"]

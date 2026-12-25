@@ -76,9 +76,14 @@ cd frontend && pnpm build
 - **保護範圍**：`/api/*` 全部需要登入，例外為 `/api/health` 與 `/api/auth/login`、`/api/auth/logout`。`/docs`、`/openapi.json` 只有 API 結構，不需登入。
 - **Audit log**：登入 / 登出 / 變更密碼、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。
 
-## 測試簽發與刪除 DNS Provider
+## 測試簽發、編輯與刪除
 
 - **測試簽發（dry run）**：用 Let's Encrypt staging 跑完整 DNS-01 流程，產生的憑證直接丟棄，不影響現有憑證。不論憑證使用哪個 CA 都用 Let's Encrypt staging，所以驗證的是網域與 DNS 認證，不含該 CA 的帳號 / EAB。以「建立並測試簽發」建立的憑證狀態為「未簽發」，不會被每日掃描簽發，需手動按「正式簽發」。
+- **編輯憑證**：可改網域、金鑰類型、ACME 帳號與 DNS Provider，名稱不能改。
+  - 改網域、金鑰類型或 ACME 帳號：儲存後立即重新簽發（「未簽發」的憑證除外），會計入 CA 的簽發次數限制。簽發成功前保留現有憑證；失敗時狀態為「失敗」，每日掃描會重試。舊憑證不會向 CA 撤銷。
+  - 改 ACME 帳號：檔案位於 `<lego 目錄>/<ACME 帳號 ID>/certificates/`，所以簽發成功後路徑會改變，舊路徑的憑證與私鑰會刪除。在那之前無法刪除原本的 ACME 帳號。
+  - 只改 DNS Provider：不重新簽發，下次簽發或續期時才使用。
+  - 簽發或測試簽發進行中時拒絕編輯。
 - **刪除 DNS Provider**：使用它的憑證會保留，但無法再續期，每日掃描也會跳過；編輯憑證改選其他 provider 即可恢復。
 - **刪除憑證**：同時刪除磁碟上的憑證與私鑰，不會向 CA 撤銷。簽發進行中時拒絕刪除。
 

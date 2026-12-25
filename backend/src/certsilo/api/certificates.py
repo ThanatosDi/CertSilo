@@ -1,3 +1,4 @@
+import logging
 import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -8,7 +9,11 @@ from sqlalchemy import select
 from certsilo.api.deps import AuditDep, CipherDep, SessionDep, SettingsDep
 from certsilo.config import Settings
 from certsilo.crypto import context_for
-from certsilo.lego.runner import account_path, remove_certificate_files
+from certsilo.lego.runner import (
+    account_path,
+    certificate_file,
+    remove_certificate_files_everywhere,
+)
 from certsilo.models import AcmeAccount, Certificate, CertificateStatus, DnsProvider
 from certsilo.schemas import (
     AcmeAccountCreate,
@@ -17,9 +22,13 @@ from certsilo.schemas import (
     CertificateOut,
     CertificateUpdate,
 )
-from certsilo.worker.tasks import dry_run_certificate, obtain_certificate
+from certsilo.worker.lock import issuance_lock
+from certsilo.worker.tasks import PROVIDER_DELETED, dry_run_certificate, obtain_certificate
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["certificates"])
+
+ISSUING = "issuance is in progress; try again when it has finished"
 
 
 @router.get("/acme-accounts", response_model=list[AcmeAccountOut])
@@ -64,6 +73,14 @@ def delete_account(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "ACME account not found")
     if session.scalar(select(Certificate.id).where(Certificate.acme_account_id == account_id)):
         raise HTTPException(status.HTTP_409_CONFLICT, "ACME account is used by certificates")
+    # Certificates moved to another account keep their files here until they are reissued.
+    for name in session.scalars(select(Certificate.name)):
+        if certificate_file(settings, str(account_id), name).exists():
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"the current files of certificate {name!r} belong to this ACME account "
+                "until it has been reissued with its new one",
+            )
     session.delete(account)
     audit.record(
         "acme_account.delete",
@@ -108,32 +125,6 @@ def create_certificate(body: CertificateCreate, session: SessionDep, audit: Audi
     return cert
 
 
-@router.patch("/certificates/{cert_id}", response_model=CertificateOut)
-def update_certificate(
-    cert_id: uuid.UUID, body: CertificateUpdate, session: SessionDep, audit: AuditDep
-):
-    """Switch the DNS provider. Takes effect at the next issuance or renewal."""
-    cert = session.get(Certificate, cert_id)
-    if cert is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
-    provider = session.get(DnsProvider, body.dns_provider_id)
-    if provider is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown DNS provider")
-    if cert.dns_provider_id != provider.id:
-        cert.dns_provider_id = provider.id
-        if cert.dry_run_status != "pending":
-            # That result was for the previous provider.
-            cert.dry_run_status = cert.dry_run_at = cert.dry_run_error = None
-        audit.record(
-            "certificate.update",
-            target_type="certificate",
-            target_id=cert_id,
-            detail={"name": cert.name, "dns_provider": provider.name},
-        )
-        session.commit()
-    return cert
-
-
 def _is_running(cert: Certificate, settings: Settings) -> bool:
     """A task is probably working on it. Time-limited, in case the task was lost."""
     if CertificateStatus.PENDING not in (cert.status, cert.dry_run_status):
@@ -142,6 +133,79 @@ def _is_running(cert: Certificate, settings: Settings) -> bool:
     if since.tzinfo is None:  # SQLite
         since = since.replace(tzinfo=UTC)
     return datetime.now(UTC) - since < timedelta(seconds=settings.lego_timeout_seconds + 60)
+
+
+@router.patch("/certificates/{cert_id}", response_model=CertificateOut)
+def update_certificate(
+    cert_id: uuid.UUID,
+    body: CertificateUpdate,
+    session: SessionDep,
+    settings: SettingsDep,
+    audit: AuditDep,
+):
+    """Change the settings of a certificate; its name is fixed.
+
+    New domains, key type or ACME account need a new certificate, which is requested at once
+    (not for a draft). The current one stays in place until that succeeds. A new DNS provider
+    alone takes effect at the next issuance or renewal.
+    """
+    # Held until the commit: a running issuance would otherwise finish with the old settings
+    # and report them as valid.
+    with issuance_lock(session.get_bind(), cert_id) as locked:
+        cert = session.get(Certificate, cert_id)
+        if cert is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+        if not locked or _is_running(cert, settings):
+            raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
+
+        changes: dict[str, object] = {}
+        reissue = False
+        if body.domains is not None and body.domains != cert.domains:
+            reissue = set(body.domains) != set(cert.domains)
+            cert.domains = changes["domains"] = body.domains
+        if body.key_type is not None and body.key_type != cert.key_type:
+            reissue = True
+            cert.key_type = changes["key_type"] = body.key_type
+        if body.acme_account_id is not None and body.acme_account_id != cert.acme_account_id:
+            account = session.get(AcmeAccount, body.acme_account_id)
+            if account is None:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown ACME account")
+            reissue = True
+            cert.acme_account_id = account.id
+            changes["acme_account"] = {"email": account.email, "server": account.server}
+        if body.dns_provider_id is not None and body.dns_provider_id != cert.dns_provider_id:
+            provider = session.get(DnsProvider, body.dns_provider_id)
+            if provider is None:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown DNS provider")
+            cert.dns_provider_id = provider.id
+            changes["dns_provider"] = provider.name
+        if not changes:
+            return cert
+
+        reissue = reissue and cert.status != CertificateStatus.DRAFT
+        if reissue:
+            if cert.dns_provider_id is None:
+                raise HTTPException(status.HTTP_409_CONFLICT, PROVIDER_DELETED)
+            cert.status, cert.last_error = CertificateStatus.PENDING, None
+        # That result was for the previous settings.
+        cert.dry_run_status = cert.dry_run_at = cert.dry_run_error = None
+        audit.record(
+            "certificate.update",
+            target_type="certificate",
+            target_id=cert_id,
+            detail={"name": cert.name, **changes, "reissue": reissue},
+        )
+        session.commit()
+    if reissue:  # after the lock is released, or the task could be skipped
+        try:
+            obtain_certificate.delay(str(cert_id))
+        except Exception:  # Celery raises different types, depending on what is unreachable
+            # The daily scan retries failed certificates, but not pending ones.
+            log.exception("could not queue the issuance of certificate %s", cert_id)
+            cert.status = CertificateStatus.FAILED
+            cert.last_error = "could not queue the issuance; it is retried by the daily scan"
+            session.commit()
+    return cert
 
 
 @router.delete("/certificates/{cert_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -153,9 +217,7 @@ def delete_certificate(
     if cert is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
     if _is_running(cert, settings):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "issuance is in progress; try again when it has finished"
-        )
+        raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
     session.delete(cert)
     audit.record(
         "certificate.delete",
@@ -165,7 +227,7 @@ def delete_certificate(
     )
     session.flush()
     # Also needed for correctness: lego would reuse old files for a new one of the same name.
-    remove_certificate_files(settings, str(cert.acme_account_id), cert.name)
+    remove_certificate_files_everywhere(settings, cert.name)
     session.commit()
 
 
@@ -174,9 +236,7 @@ def _renewable(session: SessionDep, cert_id: uuid.UUID) -> Certificate:
     if cert is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
     if cert.dns_provider_id is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "the DNS provider of this certificate was deleted"
-        )
+        raise HTTPException(status.HTTP_409_CONFLICT, PROVIDER_DELETED)
     return cert
 
 

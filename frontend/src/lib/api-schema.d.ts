@@ -310,7 +310,11 @@ export interface paths {
         head?: never;
         /**
          * Update Certificate
-         * @description Switch the DNS provider. Takes effect at the next issuance or renewal.
+         * @description Change the settings of a certificate; its name is fixed.
+         *
+         *     New domains, key type or ACME account need a new certificate, which is requested at once
+         *     (not for a draft). The current one stays in place until that succeeds. A new DNS provider
+         *     alone takes effect at the next issuance or renewal.
          */
         patch: operations["update_certificate_api_certificates__cert_id__patch"];
         trace?: never;
@@ -596,13 +600,19 @@ export interface components {
             /** Dry Run Error */
             dry_run_error: string | null;
         };
-        /** CertificateUpdate */
+        /**
+         * CertificateUpdate
+         * @description Fields left out (or null) are not changed.
+         */
         CertificateUpdate: {
-            /**
-             * Dns Provider Id
-             * Format: uuid
-             */
-            dns_provider_id: string;
+            /** Domains */
+            domains?: string[] | null;
+            /** Key Type */
+            key_type?: ("EC256" | "EC384" | "RSA2048" | "RSA3072" | "RSA4096" | "RSA8192" | "MLDSA44" | "MLDSA65" | "MLDSA87") | null;
+            /** Acme Account Id */
+            acme_account_id?: string | null;
+            /** Dns Provider Id */
+            dns_provider_id?: string | null;
         };
         /** DnsFieldOut */
         DnsFieldOut: {

@@ -17,8 +17,10 @@ from certsilo.lego.providers import InvalidProviderConfig, ProviderListError, ch
 from certsilo.lego.runner import (
     LegoRunRequest,
     certificate_file,
+    issued_key_type,
     read_not_after,
     remove_certificate_files,
+    remove_certificate_files_everywhere,
     run_lego,
 )
 from certsilo.models import (
@@ -145,6 +147,10 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             if account.eab_hmac_ciphertext
             else None
         )
+        # lego notices changed domains, and has no certificate yet for a changed account, but
+        # ignores a changed key type until the renewal is due.
+        issued = issued_key_type(settings, str(account.id), cert.name)
+        key_type_changed = issued is not None and issued != cert.key_type
         req = LegoRunRequest(
             account_id=str(account.id),
             email=account.email,
@@ -154,7 +160,7 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             dns_provider=cert.dns_provider.lego_provider,
             key_type=cert.key_type,
             eab_kid=account.eab_kid,
-            renew_force=force,
+            renew_force=force or key_type_changed,
         )
         result = run_lego(settings, req, dns_env, eab_hmac)
         del dns_env, eab_hmac
@@ -176,6 +182,10 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         cert.status, cert.last_error = CertificateStatus.VALID, None
         _audit_issue(session, cert, force)
         session.commit()
+        try:  # only now: until here they were the current certificate
+            remove_certificate_files_everywhere(settings, cert.name, except_account=req.account_id)
+        except OSError:
+            log.exception("could not remove the previous files of certificate %s", cert_id)
         if cert.not_after != previous:  # lego also succeeds when a renewal was not due yet
             _notify(session, Event.CERTIFICATE_ISSUED, cert_id)
         return "ok"

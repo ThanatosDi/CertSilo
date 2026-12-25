@@ -13,7 +13,6 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
@@ -231,28 +230,35 @@ _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 _DOMAIN_RE = re.compile(rf"(\*\.)?({_LABEL}\.)+{_LABEL}")
 
 
+def _check_domains(v: list[str]) -> list[str]:
+    domains = list(dict.fromkeys(d.strip().lower() for d in v))
+    for d in domains:
+        if len(d) > 253 or not _DOMAIN_RE.fullmatch(d):
+            raise ValueError(f"invalid domain {d!r} (use punycode for non-ASCII names)")
+    return domains
+
+
+Domains = Annotated[list[str], Field(min_length=1, max_length=100), AfterValidator(_check_domains)]
+
+
 class CertificateCreate(BaseModel):
     #: Used as a file name by lego, so no "*" and no leading "." or "-".
     name: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
-    domains: list[str] = Field(min_length=1, max_length=100)
+    domains: Domains
     key_type: KeyType = "EC384"
     acme_account_id: uuid.UUID
     dns_provider_id: uuid.UUID
     #: Only test with the staging CA; issue later with POST /certificates/{id}/renew.
     dry_run: bool = False
 
-    @field_validator("domains")
-    @classmethod
-    def _check_domains(cls, v: list[str]) -> list[str]:
-        domains = list(dict.fromkeys(d.strip().lower() for d in v))
-        for d in domains:
-            if len(d) > 253 or not _DOMAIN_RE.fullmatch(d):
-                raise ValueError(f"invalid domain {d!r} (use punycode for non-ASCII names)")
-        return domains
-
 
 class CertificateUpdate(BaseModel):
-    dns_provider_id: uuid.UUID
+    """Fields left out (or null) are not changed."""
+
+    domains: Domains | None = None
+    key_type: KeyType | None = None
+    acme_account_id: uuid.UUID | None = None
+    dns_provider_id: uuid.UUID | None = None
 
 
 class CertificateOut(ORM):
