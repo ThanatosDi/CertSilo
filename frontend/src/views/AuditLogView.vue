@@ -53,7 +53,10 @@ const loading = ref(false)
 const table = useTemplateRef('table')
 const filters = ref({ action: ALL, result: ALL, actor: '' })
 
+let latest = 0
+
 async function load() {
+  const request = ++latest
   loading.value = true
   const { action, result, actor } = filters.value
   const { data } = await api.GET('/api/audit-logs', {
@@ -67,6 +70,7 @@ async function load() {
       },
     },
   })
+  if (request !== latest) return // another page or filter was chosen meanwhile
   items.value = data?.items ?? []
   total.value = data?.total ?? 0
   loading.value = false
@@ -74,8 +78,8 @@ async function load() {
 }
 
 function applyFilters() {
-  page.value = 1
-  load()
+  if (page.value === 1) load()
+  else page.value = 1 // loads it
 }
 
 watch(() => [filters.value.action, filters.value.result], applyFilters)
