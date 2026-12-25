@@ -229,7 +229,10 @@ onMounted(load)
       </div>
       <Dialog v-model:open="open">
         <Button @click="openCreate">{{ t('common.add') }}</Button>
-        <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        <DialogContent
+          class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+          @pointer-down-outside.prevent
+        >
           <DialogHeader>
             <DialogTitle>{{
               editing ? t('secretManagers.editTitle') : t('secretManagers.newTitle')

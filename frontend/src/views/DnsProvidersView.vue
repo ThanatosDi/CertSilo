@@ -224,7 +224,10 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
       </div>
       <Dialog v-model:open="open">
         <Button @click="openCreate">{{ t('common.add') }}</Button>
-        <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+        <DialogContent
+          class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+          @pointer-down-outside.prevent
+        >
           <DialogHeader>
             <DialogTitle>{{ editing ? t('dns.editTitle') : t('dns.newTitle') }}</DialogTitle>
             <DialogDescription v-if="editing">

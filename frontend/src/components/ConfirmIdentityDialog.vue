@@ -61,7 +61,10 @@ async function submit() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="sm:max-w-sm">
+    <DialogContent
+      class="sm:max-w-sm"
+      @pointer-down-outside.prevent
+    >
       <DialogHeader>
         <DialogTitle>{{ title }}</DialogTitle>
         <DialogDescription>{{ description }}</DialogDescription>

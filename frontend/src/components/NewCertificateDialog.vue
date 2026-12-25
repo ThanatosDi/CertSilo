@@ -128,7 +128,10 @@ async function create() {
     <DialogTrigger as-child>
       <Button>{{ t('common.add') }}</Button>
     </DialogTrigger>
-    <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+    <DialogContent
+      class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+      @pointer-down-outside.prevent
+    >
       <DialogHeader>
         <DialogTitle>{{ t('certificates.newTitle') }}</DialogTitle>
         <DialogDescription>
