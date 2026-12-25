@@ -313,10 +313,32 @@ export interface paths {
          * @description Change the settings of a certificate; its name is fixed.
          *
          *     New domains, key type or ACME account need a new certificate, which is requested at once
-         *     (not for a draft). The current one stays in place until that succeeds. A new DNS provider
-         *     alone takes effect at the next issuance or renewal.
+         *     (not for a draft or a revoked one). The current one stays in place until that succeeds.
+         *     A new DNS provider alone takes effect at the next issuance or renewal.
          */
         patch: operations["update_certificate_api_certificates__cert_id__patch"];
+        trace?: never;
+    };
+    "/api/certificates/{cert_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Certificate
+         * @description Revoke the current certificate at its CA and delete it and its private key.
+         *
+         *     It is not renewed any more, until it is requested again with /renew.
+         */
+        post: operations["revoke_certificate_api_certificates__cert_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/certificates/{cert_id}/dry-run": {
@@ -599,6 +621,15 @@ export interface components {
             dry_run_at: string | null;
             /** Dry Run Error */
             dry_run_error: string | null;
+        };
+        /** CertificateRevoke */
+        CertificateRevoke: {
+            /**
+             * Reason
+             * @default unspecified
+             * @enum {string}
+             */
+            reason: "unspecified" | "key_compromise" | "superseded" | "cessation_of_operation";
         };
         /**
          * CertificateUpdate
@@ -1640,6 +1671,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CertificateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_certificate_api_certificates__cert_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateRevoke"];
             };
         };
         responses: {

@@ -69,6 +69,7 @@ export default {
       pending: 'Issuing',
       valid: 'Valid',
       failed: 'Failed',
+      revoked: 'Revoked',
     },
     providerDeleted:
       'Cannot be renewed: its DNS provider was deleted. Edit the certificate to select another one.',
@@ -80,11 +81,25 @@ export default {
       "Runs once against the Let's Encrypt staging environment. The current certificate is not affected.",
     issue: 'Issue',
     renew: 'Renew now',
+    reissue: 'Reissue',
     deleteTitle: 'Delete the certificate “{name}”?',
     deleteDescription:
       'The certificate and its private key are deleted from CertSilo and automatic renewal stops. This cannot be undone.',
     notRevoked:
-      'The certificate is not revoked: copies deployed to other hosts stay valid until {time}.',
+      'The certificate is not revoked: copies deployed to other hosts stay valid until {time}. To revoke it, do so before deleting; it is not possible afterwards.',
+    revoke: 'Revoke',
+    revokeItem: 'Revoke {name}',
+    revoking: 'Revoking…',
+    revokeTitle: 'Revoke the certificate “{name}”?',
+    revokeDescription:
+      'The current certificate is revoked at the CA, it and its private key are deleted from CertSilo, and automatic renewal stops. This cannot be undone.',
+    revokeReplaceFirst:
+      'Services that still use this certificate may show certificate errors. After revoking, use “Reissue” to get a new certificate with a new private key, then deploy it to those services.',
+    revokeReason: 'Reason',
+    reasonUnspecified: 'Unspecified',
+    reasonKeyCompromise: 'Private key compromised',
+    reasonSuperseded: 'Replaced by a new certificate',
+    reasonCessation: 'Domains no longer in use',
     editTitle: 'Edit the certificate “{name}”',
     editDescription:
       'Changing the domains, key type or ACME account requires a new certificate. A new DNS provider alone is used from the next issuance or renewal.',

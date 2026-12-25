@@ -15,6 +15,7 @@ from certsilo.config import get_settings
 from certsilo.crypto import get_cipher
 from certsilo.db import get_session
 from certsilo.lego.providers import EnvVar, LegoProvider
+from certsilo.lego.runner import LegoResult
 from certsilo.main import app
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
 
@@ -445,3 +446,79 @@ def test_edit_when_the_task_cannot_be_queued(ctx, monkeypatch):
     # Not pending: the daily scan would skip it.
     assert (after["status"], after["key_type"]) == ("failed", "EC256")
     assert "could not queue" in after["last_error"]
+
+
+@pytest.fixture
+def revoked(ctx, monkeypatch):
+    """Calls of revoke_with_lego; ``result`` is what they return."""
+    fake = SimpleNamespace(calls=[], result=LegoResult(0, "", ""))
+
+    def _revoke(_settings, *args):
+        fake.calls.append(args)
+        return fake.result
+
+    monkeypatch.setattr("certsilo.api.certificates.revoke_with_lego", _revoke)
+    return fake
+
+
+def _write_files(ctx, account):
+    directory = ctx.lego / account / "certificates"
+    directory.mkdir(parents=True)
+    for suffix in ("crt", "key", "json"):
+        (directory / f"example.com.{suffix}").touch()
+    return directory
+
+
+def test_revoke_then_issue_again(ctx, revoked):
+    account = ctx.body["acme_account_id"]
+    row, url = _issued(ctx, not_after=datetime(2030, 1, 1, tzinfo=UTC), last_error="old")
+    directory = _write_files(ctx, account)
+    response = ctx.client.post(f"{url}/revoke", json={"reason": "key_compromise"})
+    assert response.status_code == 200
+    after = response.json()
+    assert (after["status"], after["not_after"], after["last_error"]) == ("revoked", None, None)
+    assert revoked.calls == [(account, "ops@example.com", "letsencrypt", "example.com", 1)]
+    assert list(directory.iterdir()) == []
+    log = ctx.session.scalars(select(AuditLog).where(AuditLog.action == "certificate.revoke")).one()
+    assert log.success and log.detail["reason"] == "key_compromise"
+
+    assert ctx.client.post(f"{url}/revoke", json={}).status_code == 409  # nothing left
+    # Editing only saves the settings; issuing is a separate request.
+    assert ctx.client.patch(url, json={"key_type": "EC256"}).json()["status"] == "revoked"
+    assert ctx.queued == []
+    assert ctx.client.post(f"{url}/renew").status_code == 202
+    assert ctx.queued == [(str(row.id),)]
+    assert ctx.client.get("/api/certificates").json()[0]["status"] == "pending"
+
+
+def test_failed_revocation_changes_nothing(ctx, revoked):
+    _, url = _issued(ctx)
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+    revoked.result = LegoResult(1, "", "CA is down")
+    response = ctx.client.post(f"{url}/revoke", json={})
+    assert response.status_code == 502 and "CA is down" in response.json()["detail"]
+    assert ctx.client.get("/api/certificates").json()[0]["status"] == "valid"
+    assert len(list(directory.iterdir())) == 3
+    log = ctx.session.scalars(select(AuditLog).where(AuditLog.action == "certificate.revoke")).one()
+    assert (log.success, log.detail["error"]) == (False, "CA is down")
+
+
+def test_revoke_uses_the_account_that_issued_it(ctx, revoked):
+    old = ctx.body["acme_account_id"]
+    row, url = _issued(ctx)
+    _write_files(ctx, old)
+    ctx.client.patch(url, json={"acme_account_id": _account(ctx)})
+    assert ctx.client.post(f"{url}/revoke", json={}).status_code == 409  # being reissued
+    row.status = CertificateStatus.FAILED
+    ctx.session.commit()
+    assert ctx.client.post(f"{url}/revoke", json={}).status_code == 200
+    assert [call[0] for call in revoked.calls] == [old]
+
+
+def test_revoke_refused(ctx, revoked):
+    _, url = _issued(ctx)
+    assert ctx.client.post(f"{url}/revoke", json={}).status_code == 409  # no files
+    assert ctx.client.post(f"{url}/revoke", json={"reason": "x"}).status_code == 422
+    missing = f"/api/certificates/{uuid.uuid4()}/revoke"
+    assert ctx.client.post(missing, json={}).status_code == 404
+    assert revoked.calls == []

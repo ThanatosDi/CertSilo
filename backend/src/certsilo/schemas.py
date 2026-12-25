@@ -261,6 +261,21 @@ class CertificateUpdate(BaseModel):
     dns_provider_id: uuid.UUID | None = None
 
 
+#: RFC 5280 codes of the reasons Let's Encrypt accepts from subscribers.
+REVOCATION_REASONS = {
+    "unspecified": 0,
+    "key_compromise": 1,
+    "superseded": 4,
+    "cessation_of_operation": 5,
+}
+
+
+class CertificateRevoke(BaseModel):
+    reason: Literal["unspecified", "key_compromise", "superseded", "cessation_of_operation"] = (
+        "unspecified"
+    )
+
+
 class CertificateOut(ORM):
     id: uuid.UUID
     name: str

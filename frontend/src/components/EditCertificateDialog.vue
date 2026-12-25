@@ -62,7 +62,10 @@ const changed = computed(
   () =>
     needsNewCertificate.value || form.value.providerId !== (props.certificate?.dns_provider_id ?? ''),
 )
-const reissues = computed(() => needsNewCertificate.value && props.certificate?.status !== 'draft')
+const reissues = computed(
+  () =>
+    needsNewCertificate.value && !['draft', 'revoked'].includes(props.certificate?.status ?? ''),
+)
 
 watch(open, async (isOpen) => {
   if (!isOpen) return

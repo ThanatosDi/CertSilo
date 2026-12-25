@@ -1,7 +1,17 @@
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
 from certsilo.config import Settings
-from certsilo.lego.runner import LegoRunRequest, build_command, build_env
+from certsilo.lego.runner import (
+    LegoRunRequest,
+    _run,
+    build_command,
+    build_env,
+    revoke_with_lego,
+)
 
 SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
 
@@ -53,3 +63,36 @@ def test_error_summary_reads_v5_json_logs_from_stdout():
     assert LegoResult(1, out, "").error_summary() == "obtain certificate: cloudflare: no zone"
     assert LegoResult(1, "", "boom").error_summary() == "boom"
     assert LegoResult(2, "", "").error_summary() == "lego exited with code 2"
+
+
+def test_timeout_keeps_the_output():
+    code = "import time; print('started', flush=True); time.sleep(30)"
+    result = _run([sys.executable, "-c", code], build_env({}), timeout=2)
+    assert not result.ok
+    assert result.stdout.strip() == "started"
+    assert "timed out" in result.error_summary()
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "ok"),
+    [
+        (0, "", True),
+        (1, "urn:ietf:params:acme:error:alreadyRevoked :: Certificate already revoked", True),
+        (1, "urn:ietf:params:acme:error:unauthorized", False),
+    ],
+)
+def test_revoke(monkeypatch, code, output, ok):
+    commands = []
+
+    def _fake(command, **_kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, code, output, "")
+
+    monkeypatch.setattr(subprocess, "run", _fake)
+    result = revoke_with_lego(SETTINGS, "acc1", "a@example.com", "letsencrypt", "example.com", 4)
+    assert result.ok is ok
+    [cmd] = commands
+    assert cmd[:3] == ["lego", "certificates", "revoke"]
+    assert "--keep" in cmd  # no archive with the private key
+    assert cmd[cmd.index("--reason") + 1] == "4"
+    assert cmd[cmd.index("--path") + 1] == "/data/lego/acc1"
