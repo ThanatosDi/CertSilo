@@ -13,7 +13,8 @@ const tabs = computed(() => [
 </script>
 
 <template>
-  <div class="space-y-6">
+  <!-- At least as high as the window, so that a page can fill the rest with `h-0 grow`. -->
+  <div class="flex min-h-full flex-col gap-6">
     <h1 class="text-2xl font-semibold">{{ t('nav.settings') }}</h1>
     <nav :aria-label="t('nav.settings')" class="flex gap-4 border-b">
       <RouterLink

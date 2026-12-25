@@ -330,6 +330,8 @@ export default {
     empty: 'No entries',
     previous: 'Previous',
     next: 'Next',
+    page: 'Page {page}',
+    pages: 'Pages',
     categories: {
       auth: 'Login / account',
       certificate: 'Certificates',

@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { ChevronLeftIcon, ChevronRightIcon } from '@lucide/vue'
+import { onMounted, ref, useTemplateRef, watch } from 'vue'
 
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Pagination,
+  PaginationContent,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination'
 import {
   Select,
   SelectContent,
@@ -40,11 +48,10 @@ const CATEGORIES = [
 const { formatDateTime } = useSettingsStore()
 const items = ref<Schemas['AuditLogOut'][]>([])
 const total = ref(0)
-const page = ref(0)
+const page = ref(1)
 const loading = ref(false)
+const table = useTemplateRef('table')
 const filters = ref({ action: ALL, result: ALL, actor: '' })
-
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 async function load() {
   loading.value = true
@@ -53,7 +60,7 @@ async function load() {
     params: {
       query: {
         limit: PAGE_SIZE,
-        offset: page.value * PAGE_SIZE,
+        offset: (page.value - 1) * PAGE_SIZE,
         action: action === ALL ? undefined : action,
         success: result === ALL ? undefined : result === 'ok',
         actor: actor.trim() || undefined,
@@ -63,10 +70,11 @@ async function load() {
   items.value = data?.items ?? []
   total.value = data?.total ?? 0
   loading.value = false
+  table.value?.$el.scrollTo({ top: 0 })
 }
 
 function applyFilters() {
-  page.value = 0
+  page.value = 1
   load()
 }
 
@@ -85,7 +93,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="flex h-0 min-h-96 grow flex-col gap-6">
     <div>
       <h2 class="text-lg font-semibold">{{ t('settings.auditLog') }}</h2>
       <p class="text-sm text-muted-foreground">
@@ -115,8 +123,14 @@ onMounted(load)
       <span class="ml-auto text-sm text-muted-foreground">{{ t('audit.total', { count: total }) }}</span>
     </form>
 
-    <Table>
-      <TableHeader>
+    <Table
+      ref="table"
+      container-class="min-h-0 flex-1 overflow-auto rounded-lg border"
+      tabindex="0"
+      role="region"
+      :aria-label="t('settings.auditLog')"
+    >
+      <TableHeader class="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--border)]">
         <TableRow>
           <TableHead class="w-44">{{ t('audit.time') }}</TableHead>
           <TableHead>{{ t('audit.actor') }}</TableHead>
@@ -152,12 +166,36 @@ onMounted(load)
       </TableBody>
     </Table>
 
-    <div v-if="pageCount > 1" class="flex items-center justify-end gap-2">
-      <Button size="sm" variant="outline" :disabled="page === 0" @click="page--">{{ t('audit.previous') }}</Button>
-      <span class="text-sm text-muted-foreground">{{ page + 1 }} / {{ pageCount }}</span>
-      <Button size="sm" variant="outline" :disabled="page + 1 >= pageCount" @click="page++">
-        {{ t('audit.next') }}
-      </Button>
-    </div>
+    <Pagination
+      v-model:page="page"
+      v-slot="{ page: current }"
+      :total="total"
+      :items-per-page="PAGE_SIZE"
+      show-edges
+      :aria-label="t('audit.pages')"
+      class="justify-end"
+    >
+      <PaginationContent v-slot="{ items: pages }">
+        <PaginationPrevious :aria-label="t('audit.previous')">
+          <ChevronLeftIcon />
+          {{ t('audit.previous') }}
+        </PaginationPrevious>
+        <template v-for="(p, i) in pages" :key="i">
+          <PaginationItem
+            v-if="p.type === 'page'"
+            :value="p.value"
+            :is-active="p.value === current"
+            :aria-label="t('audit.page', { page: p.value })"
+          >
+            {{ p.value }}
+          </PaginationItem>
+          <PaginationEllipsis v-else aria-hidden="true" />
+        </template>
+        <PaginationNext :aria-label="t('audit.next')">
+          {{ t('audit.next') }}
+          <ChevronRightIcon />
+        </PaginationNext>
+      </PaginationContent>
+    </Pagination>
   </div>
 </template>

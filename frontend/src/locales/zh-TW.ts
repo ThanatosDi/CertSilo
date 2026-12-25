@@ -310,6 +310,8 @@ export default {
     empty: '沒有紀錄',
     previous: '上一頁',
     next: '下一頁',
+    page: '第 {page} 頁',
+    pages: '分頁',
     categories: {
       auth: '登入 / 帳號',
       certificate: '憑證',
