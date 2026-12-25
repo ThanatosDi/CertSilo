@@ -87,7 +87,12 @@ export default {
       'The certificate is not revoked: copies deployed to other hosts stay valid until {time}.',
     editTitle: 'Edit the certificate “{name}”',
     editDescription:
-      'Changing the DNS provider does not affect the issued certificate. It is used from the next issuance or renewal.',
+      'Changing the domains, key type or ACME account requires a new certificate. A new DNS provider alone is used from the next issuance or renewal.',
+    reissueNotice:
+      'Saving requests a new certificate from the CA at once, which counts towards its rate limits. The current certificate is kept until that succeeds; after a failure it is retried daily. The old certificate is not revoked.',
+    accountPathNotice:
+      'Files are stored in one directory per ACME account: once issued, the certificate and its private key have a new path, and the files at the old path are deleted.',
+    saveReissue: 'Save and reissue',
     noProvider: 'None configured. Add one under {link} first.',
     selectProvider: 'Select the DNS provider that manages these domains',
     newTitle: 'New certificate',

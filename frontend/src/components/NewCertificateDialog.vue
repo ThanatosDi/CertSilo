@@ -25,18 +25,11 @@ import { Textarea } from '@/components/ui/textarea'
 import { t } from '@/i18n'
 import { accountBody, emptyAccountForm, serverLabel } from '@/lib/acme'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { KEY_TYPES, parseDomains, type KeyType } from '@/lib/certificates'
 
 const emit = defineEmits<{ created: [] }>()
 
 const NEW_ACCOUNT = 'new'
-
-const KEY_TYPES: { value: Schemas['CertificateCreate']['key_type']; label: string }[] = [
-  { value: 'EC384', label: 'EC P-384' },
-  { value: 'EC256', label: 'EC P-256' },
-  { value: 'RSA2048', label: 'RSA 2048' },
-  { value: 'RSA3072', label: 'RSA 3072' },
-  { value: 'RSA4096', label: 'RSA 4096' },
-]
 
 const open = ref(false)
 const loading = ref(false)
@@ -49,13 +42,13 @@ const emptyForm = () => ({
   domains: '',
   name: '',
   dns_provider_id: '',
-  key_type: 'EC384' as Schemas['CertificateCreate']['key_type'],
+  key_type: 'EC384' as KeyType,
   account_id: NEW_ACCOUNT,
   account: emptyAccountForm(),
 })
 const form = ref(emptyForm())
 
-const domains = computed(() => form.value.domains.split(/[\s,]+/).filter(Boolean))
+const domains = computed(() => parseDomains(form.value.domains))
 const defaultName = computed(() => (domains.value[0] ?? '').replace(/^\*\./, '').toLowerCase())
 const isNewAccount = computed(() => form.value.account_id === NEW_ACCOUNT)
 

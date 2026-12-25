@@ -81,7 +81,13 @@ export default {
     deleteDescription: '會刪除 CertSilo 內的憑證與私鑰，並停止自動續期，無法復原。',
     notRevoked: '憑證不會被撤銷：已部署到其他主機的副本在 {time} 前仍然有效。',
     editTitle: '編輯憑證「{name}」',
-    editDescription: '更換 DNS Provider 不影響已簽發的憑證，下次簽發或續期時才會使用。',
+    editDescription:
+      '變更網域、金鑰類型或 ACME 帳號需要重新簽發。只更換 DNS Provider 則在下次簽發或續期時才會使用。',
+    reissueNotice:
+      '儲存後會立即向 CA 申請新憑證，並計入 CA 的簽發次數限制。成功前保留現有憑證，失敗時每日重試。舊憑證不會被撤銷。',
+    accountPathNotice:
+      '檔案依 ACME 帳號分目錄存放：簽發成功後憑證與私鑰的路徑會改變，舊路徑的檔案會刪除。',
+    saveReissue: '儲存並重新簽發',
     noProvider: '尚未設定。請先到 {link} 新增。',
     selectProvider: '選擇管理這些網域的 DNS Provider',
     newTitle: '新增憑證',

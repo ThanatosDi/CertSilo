@@ -21,7 +21,11 @@ def test_build_command_v5_syntax():
     assert cmd[cmd.index("--path") + 1] == "/data/lego/acc1"
     assert cmd.count("--domains") == 2
     assert cmd[cmd.index("--eab") : cmd.index("--eab") + 3] == ["--eab", "--eab.kid", "kid123"]
+    assert "--force-cert-domains" in cmd  # or removed domains would stay
     assert "--renew-force" not in cmd
+
+    req.renew_force = True
+    assert build_command(SETTINGS, req)[-2:] == ["--renew-force", "--no-random-sleep"]
 
 
 def test_secrets_only_in_env_and_env_is_clean(monkeypatch):

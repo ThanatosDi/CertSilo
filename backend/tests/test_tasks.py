@@ -1,3 +1,4 @@
+import json
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -207,3 +208,52 @@ def test_lock_key():
         assert key != migrate._LOCK_KEY
     # The version digit differs, so no UUIDv4 can ever collide with the migration lock.
     assert migrate._LOCK_KEY.to_bytes(8)[6] >> 4 != 4
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_previous_account_files_removed_only_after_success(db, monkeypatch, tmp_path, ok):
+    settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    monkeypatch.setattr(tasks, "read_not_after", lambda _file: datetime(2030, 1, 1, tzinfo=UTC))
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    for account in ("previous", "other"):
+        (tmp_path / account / "certificates").mkdir(parents=True)
+    old_key = tmp_path / "previous" / "certificates" / "example.com.key"
+    other_key = tmp_path / "other" / "certificates" / "example.com.tw.key"
+    old_key.touch()
+    other_key.touch()
+
+    def _run(_settings, req, *_):
+        assert old_key.exists()
+        directory = tmp_path / req.account_id / "certificates"
+        directory.mkdir(parents=True)
+        if ok:
+            (directory / "example.com.key").touch()
+        return LegoResult(0 if ok else 1, "", "")
+
+    monkeypatch.setattr(tasks, "run_lego", _run)
+    assert tasks.obtain_certificate(str(cert_id)) == ("ok" if ok else "failed")
+    assert old_key.exists() is not ok
+    assert other_key.exists()
+    assert len(list(tmp_path.rglob("example.com.key"))) == 1
+
+
+@pytest.mark.parametrize(
+    ("stored", "forced"),
+    [({"keyType": "EC384"}, False), ({"keyType": "RSA2048"}, True), ({}, False), (None, False)],
+)
+def test_changed_key_type_forces_renewal(db, monkeypatch, tmp_path, stored, forced):
+    settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    with db() as s:
+        directory = tmp_path / str(s.get(Certificate, cert_id).acme_account_id) / "certificates"
+    directory.mkdir(parents=True)
+    if stored is not None:
+        (directory / "example.com.json").write_text(json.dumps(stored))
+    calls = []
+    monkeypatch.setattr(
+        tasks, "run_lego", lambda _s, req, *_: calls.append(req) or LegoResult(1, "", "x")
+    )
+    tasks.obtain_certificate(str(cert_id))
+    assert [req.renew_force for req in calls] == [forced]

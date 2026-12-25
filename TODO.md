@@ -2,7 +2,6 @@
 
 ## 待實作
 
-- [ ] 編輯憑證的網域 / 金鑰類型 / ACME account（目前只能換 DNS Provider，其餘需刪除重建）
 - [ ] 撤銷憑證（刪除憑證不會向 CA 撤銷）
 
 ## 晚點實作
@@ -23,7 +22,6 @@
 
 ## 待驗證（需真實帳號）
 
-- [ ] 成功簽發的完整流程：目前只用假 DNS token 驗證過失敗路徑（錯誤寫入 `last_error`），尚未在 LE staging 以真實 DNS 跑出憑證、寫入 `not_after`、狀態變 `valid`
 - [ ] 續期：`scan_renewals` 挑出到期憑證並以 `lego run` 續期
 - [ ] Proton Pass：以真實 PAT 驗證 login → `item view` → logout 整個 session cycle
   - `item view pass://vault/item/field` 的輸出依 Dockhand 原始碼實作為「值 + 換行」，尚未用真帳號確認
