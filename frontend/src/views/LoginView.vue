@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
@@ -16,20 +16,40 @@ const router = useRouter()
 
 const username = ref('')
 const password = ref('')
+const code = ref('')
+/** Second step: the password was correct. */
+const codeRequired = ref(false)
 const error = ref('')
 const busy = ref(false)
 
 async function submit() {
   busy.value = true
   error.value = ''
-  const message = await auth.login(username.value, password.value)
-  busy.value = false
-  if (message) {
-    error.value = message
-    password.value = ''
-    return
+  try {
+    const failure = await auth.login(username.value, password.value, code.value || undefined)
+    if (!failure) {
+      await router.replace(safeRedirect(route.query.redirect))
+      return
+    }
+    error.value = failure.message
+    code.value = ''
+    if (failure.codeRequired) {
+      codeRequired.value = true
+      await nextTick()
+      document.getElementById('code')?.focus()
+    } else {
+      back()
+    }
+  } catch {
+    error.value = t('common.offline')
+  } finally {
+    busy.value = false
   }
-  await router.replace(safeRedirect(route.query.redirect))
+}
+
+function back() {
+  codeRequired.value = false
+  password.value = code.value = ''
 }
 </script>
 
@@ -42,11 +62,16 @@ async function submit() {
       </CardHeader>
       <CardContent>
         <form class="space-y-4" @submit.prevent="submit">
-          <div class="space-y-2">
+          <div v-if="codeRequired" class="space-y-2">
+            <Label for="code">{{ t('login.code') }}</Label>
+            <Input id="code" v-model="code" autocomplete="one-time-code" maxlength="64" required />
+            <p class="text-xs text-muted-foreground">{{ t('login.codeHint') }}</p>
+          </div>
+          <div v-if="!codeRequired" class="space-y-2">
             <Label for="username">{{ t('login.username') }}</Label>
             <Input id="username" v-model="username" autocomplete="username" required autofocus />
           </div>
-          <div class="space-y-2">
+          <div v-if="!codeRequired" class="space-y-2">
             <Label for="password">{{ t('login.password') }}</Label>
             <Input
               id="password"
@@ -60,8 +85,18 @@ async function submit() {
           <Button type="submit" class="w-full" :disabled="busy">
             {{ busy ? t('login.submitting') : t('login.submit') }}
           </Button>
+          <Button
+            v-if="codeRequired"
+            type="button"
+            variant="ghost"
+            class="w-full"
+            :disabled="busy"
+            @click="((error = ''), back())"
+          >
+            {{ t('login.back') }}
+          </Button>
         </form>
-        <p class="mt-6 text-xs text-muted-foreground">
+        <p v-if="!codeRequired" class="mt-6 text-xs text-muted-foreground">
           <i18n-t keypath="login.noAccount" scope="global">
             <template #command>
               <code class="font-mono"

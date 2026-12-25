@@ -9,6 +9,7 @@ from certsilo.api import (
     notifications,
     secret_managers,
     system,
+    two_factor,
 )
 from certsilo.api.deps import require_user
 
@@ -22,6 +23,7 @@ def health() -> dict[str, str]:
 
 
 api_router.include_router(auth.router)
+api_router.include_router(two_factor.router)  # each route requires a user
 
 # Everything else requires a logged-in user.
 protected = APIRouter(dependencies=[Depends(require_user)])

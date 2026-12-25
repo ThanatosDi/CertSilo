@@ -5,6 +5,7 @@ import {
   LogOutIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  SmartphoneIcon,
   UserRoundKeyIcon,
 } from '@lucide/vue'
 import { computed, ref } from 'vue'
@@ -62,6 +63,14 @@ async function logout() {
           <LockKeyholeIcon class="size-4" />
           {{ t('nav.changePassword') }}
         </button>
+        <RouterLink
+          to="/account/two-factor"
+          class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          active-class="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+        >
+          <SmartphoneIcon class="size-4" />
+          {{ t('twoFactor.title') }}
+        </RouterLink>
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"

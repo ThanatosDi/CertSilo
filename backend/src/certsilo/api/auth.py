@@ -1,8 +1,9 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from certsilo import auth
+from certsilo import auth, two_factor
 from certsilo.api.deps import (
     AuditDep,
+    CipherDep,
     CurrentUser,
     SessionDep,
     SessionToken,
@@ -15,6 +16,10 @@ from certsilo.schemas import LoginRequest, PasswordChange, UserOut
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 INVALID_LOGIN = "invalid username or password"
+# The frontend compares these two.
+CODE_REQUIRED = "two-factor code required"
+INVALID_CODE = "invalid two-factor code"
+THROTTLED_LOGIN = "too many failed logins, try again later"
 
 
 def _set_cookie(response: Response, token: str, secure: bool) -> None:
@@ -31,15 +36,16 @@ def login(
     response: Response,
     session: SessionDep,
     settings: SettingsDep,
+    cipher: CipherDep,
 ):
+    """With two-factor authentication, ``code`` is required too: without it, the correct
+    password is answered with 401 "two-factor code required"."""
     ip = client_ip(request)
     attempted = auth.normalize_username(body.username)[:100]
     auditor = Auditor(session=session, ip=ip)
 
     if auth.login_throttled(session, attempted, auditor, settings):
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "too many failed logins, try again later"
-        )
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, THROTTLED_LOGIN)
 
     user = auth.get_user_by_username(session, attempted)
     if not auth.verify_password(user, body.password) or not user.is_active:
@@ -47,12 +53,30 @@ def login(
         session.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_LOGIN)
 
+    detail = {}
+    if user.two_factor_enabled:
+        if not body.code:  # not a failed attempt
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, CODE_REQUIRED)
+        if auth.login_code_throttled(session, user, auditor, settings):
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, THROTTLED_LOGIN)
+        method = two_factor.use_code(session, user, cipher, body.code)
+        if method is None:
+            auditor.record(
+                auth.LOGIN_ACTION,
+                success=False,
+                actor_name=user.username,
+                detail={"reason": auth.WRONG_CODE},
+            )
+            session.commit()
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_CODE)
+        detail = {"two_factor": method}
+
     auth.maybe_rehash(user, body.password)
     token = auth.create_session(
         session, user, settings, ip=ip, user_agent=request.headers.get("user-agent")
     )
     auditor.actor = user
-    auditor.record(auth.LOGIN_ACTION, target_type="user", target_id=user.id)
+    auditor.record(auth.LOGIN_ACTION, target_type="user", target_id=user.id, detail=detail)
     session.commit()
     _set_cookie(response, token, settings.cookie_secure)
     return user

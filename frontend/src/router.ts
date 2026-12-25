@@ -32,6 +32,11 @@ export const router = createRouter({
       component: () => import('@/views/AcmeAccountsView.vue'),
     },
     {
+      path: '/account/two-factor',
+      name: 'two-factor',
+      component: () => import('@/views/TwoFactorView.vue'),
+    },
+    {
       path: '/settings',
       component: () => import('@/views/SettingsView.vue'),
       redirect: { name: 'general-settings' },

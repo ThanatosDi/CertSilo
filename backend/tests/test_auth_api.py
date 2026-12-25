@@ -1,7 +1,9 @@
 import json
 from collections.abc import Iterator
 from datetime import timedelta
+from types import SimpleNamespace
 
+import pyotp
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
@@ -356,3 +358,163 @@ def test_list_audit_logs_filters_and_pages(client, user, db):
 
     first = client.get("/api/audit-logs", params={"limit": 1, "offset": 1}).json()
     assert first["total"] == 3 and len(first["items"]) == 1
+
+
+# --- two-factor authentication ----------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time used for codes; ``clock.now += 30`` makes the next code valid."""
+    fake = SimpleNamespace(now=1_800_000_000)
+    monkeypatch.setattr("pyotp.totp.time", SimpleNamespace(time=lambda: fake.now))
+    return fake
+
+
+def code_at(secret: str, when: int) -> str:
+    return pyotp.TOTP(secret).at(when)
+
+
+def enable_2fa(client, clock) -> tuple[str, list[str]]:
+    """Returns the secret and the recovery codes. Codes of the current time are used up."""
+    login(client)
+    r = client.post("/api/auth/two-factor/setup", json={"current_password": PASSWORD})
+    secret = r.json()["secret"]
+    r = client.post("/api/auth/two-factor/enable", json={"code": code_at(secret, clock.now)})
+    assert r.status_code == 200
+    clock.now += 30
+    return secret, r.json()["recovery_codes"]
+
+
+def login_2fa(code: str | None, password=PASSWORD):
+    body = {"username": "admin", "password": password, "code": code}
+    return TestClient(app).post("/api/auth/login", json=body)
+
+
+def test_two_factor_setup(client, user, db, clock):
+    other = TestClient(app)
+    login(other)
+    login(client)
+    url = "/api/auth/two-factor"
+    assert client.get(url).json() == {
+        "enabled": False,
+        "enabled_at": None,
+        "recovery_codes_left": 0,
+    }
+    assert client.post(f"{url}/enable", json={"code": "123456"}).status_code == 409  # no setup
+    assert client.post(f"{url}/setup", json={"current_password": "wrong"}).status_code == 400
+
+    setup = client.post(f"{url}/setup", json={"current_password": PASSWORD}).json()
+    secret = setup["secret"]
+    assert setup["uri"].startswith("otpauth://totp/CertSilo:admin?")
+    assert f"secret={secret}" in setup["uri"]
+    with db() as s:
+        assert secret not in s.scalar(select(User.totp_secret_ciphertext))
+    # Not in effect yet.
+    assert login(TestClient(app)).status_code == 200
+    wrong = code_at(secret, clock.now + 3000)
+    assert client.post(f"{url}/enable", json={"code": wrong}).status_code == 400
+
+    codes = client.post(f"{url}/enable", json={"code": code_at(secret, clock.now)}).json()
+    assert len(set(codes["recovery_codes"])) == 10
+    status = client.get(url).json()  # this session survives
+    assert status["enabled"] and status["recovery_codes_left"] == 10
+    assert other.get("/api/auth/me").status_code == 401  # the others do not
+    assert client.post(f"{url}/setup", json={"current_password": PASSWORD}).status_code == 409
+
+    dumped = json.dumps([row.detail for row in audit_rows(db)])
+    assert secret not in dumped and codes["recovery_codes"][0] not in dumped
+
+
+def test_login_with_code(client, user, db, clock, monkeypatch):
+    monkeypatch.setattr(SETTINGS, "login_max_failures", 10)
+    secret, _ = enable_2fa(client, clock)
+    r = login_2fa(None)
+    assert (r.status_code, r.json()["detail"]) == (401, "two-factor code required")
+    assert "set-cookie" not in r.headers
+    # The wrong password looks the same with and without two-factor authentication.
+    assert login_2fa(None, password="wrong password!!").json()["detail"] == (
+        "invalid username or password"
+    )
+    r = login_2fa(code_at(secret, clock.now + 3000))
+    assert (r.status_code, r.json()["detail"]) == (401, "invalid two-factor code")
+    assert "set-cookie" not in r.headers
+
+    code = code_at(secret, clock.now)
+    assert login_2fa(f"{code[:3]} {code[3:]}").status_code == 200
+    assert login_2fa(code).status_code == 401  # each code works once
+    clock.now += 30
+    assert login_2fa(code_at(secret, clock.now - 30)).status_code == 401  # the same one
+    assert login_2fa(code_at(secret, clock.now + 30)).status_code == 200  # clock drift
+    assert login_2fa(code_at(secret, clock.now)).status_code == 401  # older than the last one
+    clock.now += 60
+    full_width = code_at(secret, clock.now).translate({48 + i: 0xFF10 + i for i in range(10)})
+    assert login_2fa(full_width).status_code == 200
+
+
+def test_missing_code_is_not_a_failed_login(client, user, db, clock):
+    secret, _ = enable_2fa(client, clock)
+    for _ in range(SETTINGS.login_max_failures + 1):
+        assert login_2fa(None).status_code == 401
+    assert login_2fa(code_at(secret, clock.now)).status_code == 200
+
+
+def test_login_with_recovery_code(client, user, db, clock):
+    _, codes = enable_2fa(client, clock)
+    assert login_2fa(codes[0].lower().replace("-", " ")).status_code == 200
+    assert login_2fa(codes[0]).status_code == 401
+    assert client.get("/api/auth/two-factor").json()["recovery_codes_left"] == 9
+    details = [r.detail for r in audit_rows(db, auth.LOGIN_ACTION)]
+    assert {"two_factor": "recovery_code"} in details
+
+
+def test_wrong_codes_are_limited_across_ips(client, user, db, clock):
+    secret, _ = enable_2fa(client, clock)
+    count = SETTINGS.login_max_failures
+    _fail(db, count=count, detail={"reason": auth.WRONG_CODE})  # from another IP
+    assert login_2fa(code_at(secret, clock.now)).status_code == 429
+    assert login_2fa(code_at(secret, clock.now)).status_code == 429
+    assert len(_refusals(db)) == 1
+    # Wrong passwords from other IPs still do not count (tested above for the login itself).
+
+
+@pytest.mark.parametrize("path", ["disable", "recovery-codes"])
+def test_two_factor_changes_need_both_factors(client, user, db, clock, path):
+    secret, old = enable_2fa(client, clock)
+    url = f"/api/auth/two-factor/{path}"
+    code = code_at(secret, clock.now)
+    body = {"current_password": "wrong password!!", "code": code}
+    assert client.post(url, json=body).status_code == 400
+    body = {"current_password": PASSWORD, "code": "000000x"}
+    assert client.post(url, json=body).status_code == 400
+    r = client.post(url, json={"current_password": PASSWORD, "code": code})
+    clock.now += 30
+    status = client.get("/api/auth/two-factor").json()
+    if path == "disable":
+        assert r.status_code == 204
+        assert (status["enabled"], status["recovery_codes_left"]) == (False, 0)
+        assert login_2fa(None).status_code == 200
+        with db() as s:
+            assert s.scalar(select(User.totp_secret_ciphertext)) is None
+        assert client.post(url, json=body).status_code == 409
+    else:
+        assert status["recovery_codes_left"] == 10
+        assert login_2fa(old[0]).status_code == 401
+        assert login_2fa(r.json()["recovery_codes"][0]).status_code == 200
+
+
+def test_two_factor_changes_are_throttled(client, user, db, clock):
+    secret, _ = enable_2fa(client, clock)
+    wrong = {"current_password": PASSWORD, "code": "nope"}
+    for path in ("disable", "recovery-codes", "disable"):  # limited together
+        assert client.post(f"/api/auth/two-factor/{path}", json=wrong).status_code == 400
+    right = {"current_password": PASSWORD, "code": code_at(secret, clock.now)}
+    assert client.post("/api/auth/two-factor/disable", json=right).status_code == 429
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_two_factor_needs_login(client):
+    assert client.get("/api/auth/two-factor").status_code == 401
+    for path in ("setup", "enable", "disable", "recovery-codes"):
+        body = {"current_password": PASSWORD, "code": "123456"}
+        assert client.post(f"/api/auth/two-factor/{path}", json=body).status_code == 401

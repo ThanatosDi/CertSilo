@@ -16,15 +16,24 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value
   }
 
-  /** Returns an error message, or null on success. */
-  async function login(username: string, password: string): Promise<string | null> {
+  /** Returns an error message, or null on success. ``codeRequired``: the password was correct. */
+  async function login(
+    username: string,
+    password: string,
+    code?: string,
+  ): Promise<{ message: string; codeRequired?: boolean } | null> {
     const { data, error, response } = await api.POST('/api/auth/login', {
-      body: { username, password },
+      body: { username, password, code },
     })
     if (error) {
-      if (response.status === 401) return t('login.invalid')
-      if (response.status === 429) return t('login.throttled')
-      return errorMessage(error)
+      const message = errorMessage(error)
+      if (message === 'two-factor code required') return { message: '', codeRequired: true }
+      if (message === 'invalid two-factor code') {
+        return { message: t('login.invalidCode'), codeRequired: true }
+      }
+      if (response.status === 401) return { message: t('login.invalid') }
+      if (response.status === 429) return { message: t('login.throttled') }
+      return { message }
     }
     user.value = data
     checked.value = true

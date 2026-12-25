@@ -5,6 +5,7 @@
   so a DB leak does not leak usable sessions. Idle timeout, extended on use.
 - Login throttling counts recent failed ``auth.login`` audit rows per username + IP, and per IP.
   Wrong current passwords when changing a password are limited the same way.
+- Two-factor codes: see ``certsilo.two_factor``; their throttling is here.
 """
 
 from __future__ import annotations
@@ -26,7 +27,12 @@ from certsilo.models import AuditLog, User, UserSession
 SESSION_COOKIE = "certsilo_session"
 LOGIN_ACTION = "auth.login"
 PASSWORD_ACTION = "auth.password_change"
+TWO_FACTOR_SETUP = "auth.two_factor_setup"
+TWO_FACTOR_ENABLE = "auth.two_factor_enable"
+TWO_FACTOR_DISABLE = "auth.two_factor_disable"
+TWO_FACTOR_RECOVERY_CODES = "auth.two_factor_recovery_codes"
 THROTTLED = "throttled"  # detail.reason of a refused attempt
+WRONG_CODE = "wrong two-factor code"  # detail.reason
 MIN_PASSWORD_LENGTH = 12
 # Re-write expires_at at most this often per session.
 _EXTEND_GRANULARITY = timedelta(minutes=5)
@@ -235,4 +241,37 @@ def password_change_throttled(
     if _count_recent(session, settings, *where) < settings.login_max_failures:
         return False
     _refuse(session, auditor, settings, PASSWORD_ACTION, user.username, *where)
+    return True
+
+
+def login_code_throttled(
+    session: Session, user: User, auditor: Auditor, settings: Settings
+) -> bool:
+    """Too many wrong two-factor codes for this user, from any IP.
+
+    Only checked after the correct password, so it cannot be used to lock out an account
+    without knowing that. Without it, many IPs could together guess the 6 digits.
+    """
+    where = (AuditLog.action == LOGIN_ACTION, AuditLog.actor == user.username)
+    wrong_code = AuditLog.detail["reason"].as_string() == WRONG_CODE
+    if _count_recent(session, settings, *where, wrong_code) < settings.login_max_failures:
+        return False
+    _refuse(session, auditor, settings, LOGIN_ACTION, user.username, *where)
+    return True
+
+
+def two_factor_throttled(
+    session: Session, user: User, auditor: Auditor, settings: Settings, action: str
+) -> bool:
+    """Too many wrong passwords or codes for this user in the two-factor settings."""
+    actions = (
+        TWO_FACTOR_SETUP,
+        TWO_FACTOR_ENABLE,
+        TWO_FACTOR_DISABLE,
+        TWO_FACTOR_RECOVERY_CODES,
+    )
+    where = (AuditLog.action.in_(actions), AuditLog.actor_id == user.id)
+    if _count_recent(session, settings, *where) < settings.login_max_failures:
+        return False
+    _refuse(session, auditor, settings, action, user.username, *where)
     return True
