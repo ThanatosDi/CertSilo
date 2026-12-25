@@ -291,7 +291,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete Passkey */
+        /**
+         * Delete Passkey
+         * @description Signs out the other sessions too: whoever has a lost device may have used it already.
+         */
         post: operations["delete_passkey_api_auth_passkeys__passkey_id__delete_post"];
         delete?: never;
         options?: never;

@@ -20,7 +20,7 @@ from certsilo.config import Settings, get_settings
 from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
 from certsilo.main import app
-from certsilo.models import AuditLog, Base, User, UserSession
+from certsilo.models import AuditLog, Base, UsedPasskeyChallenge, User, UserSession
 
 PASSWORD = "correct horse battery"
 SETTINGS = Settings(encryption_key="x" * 16, cookie_secure=False, login_max_failures=3)
@@ -779,6 +779,68 @@ def test_delete_passkey(client, user, db, public_url):
     assert client.post(url, json={"current_password": PASSWORD}).status_code == 204
     assert client.get(PASSKEYS).json() == []
     assert login_passkey(device).status_code == 401
+
+
+def test_deleting_a_passkey_signs_out_other_sessions(client, user, public_url):
+    login(client)
+    device = add_passkey(client)
+    thief = TestClient(app)
+    assert login_passkey(device, thief).status_code == 200
+    url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+    assert client.post(url, json={"current_password": PASSWORD}).status_code == 204
+    assert thief.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_passkey_changes_use_up_the_two_factor_code(client, user, clock, public_url):
+    secret, _ = enable_2fa(client, clock)
+    code = code_at(secret, clock.now)
+    add_passkey(client, code=code)
+    url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+
+    r = client.post(url, json={"current_password": PASSWORD})
+    assert (r.status_code, r.json()["detail"]) == (400, "two-factor code required")
+    for used_or_wrong in (code, "nope"):
+        r = client.post(url, json={"current_password": PASSWORD, "code": used_or_wrong})
+        assert r.status_code == 400
+    assert len(client.get(PASSKEYS).json()) == 1
+
+    clock.now += 30
+    body = {"current_password": PASSWORD, "code": code_at(secret, clock.now)}
+    assert client.post(url, json=body).status_code == 204
+
+
+def test_passkey_and_two_factor_changes_share_the_limit(client, user, public_url):
+    login(client)
+    add_passkey(client)
+    delete_url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
+    urls = [delete_url, f"{PASSKEYS}/options", "/api/auth/two-factor/setup"]
+    for i in range(SETTINGS.login_max_failures):
+        r = client.post(urls[i % 3], json={"current_password": "wrong password!!"})
+        assert r.status_code == 400
+    for url in urls:
+        assert client.post(url, json={"current_password": PASSWORD}).status_code == 429
+    assert len(client.get(PASSKEYS).json()) == 1
+
+
+def test_only_expired_challenges_are_forgotten(client, user, db, public_url, monkeypatch):
+    def stored() -> set[str]:
+        with db() as s:
+            return set(s.scalars(select(UsedPasskeyChallenge.challenge_hash)))
+
+    login(client)
+    device = add_passkey(client)
+    first = stored()
+    assert len(first) == 1
+    login_passkey(device)
+    second = stored() - first
+    assert first < stored()
+    assert len(second) == 1
+    later = auth.now() + timedelta(minutes=6)
+    monkeypatch.setattr("certsilo.passkeys.now", lambda: later)
+    login_passkey(device)
+    assert len(stored()) == 1
+    assert not stored() & (first | second)
 
 
 def test_passkeys_need_a_public_url(client, user):

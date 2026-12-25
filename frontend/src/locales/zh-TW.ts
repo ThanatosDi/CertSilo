@@ -105,7 +105,8 @@ export default {
     lastUsedAt: '上次使用：{time}',
     neverUsed: '尚未使用',
     deleteNamed: '刪除 Passkey「{name}」',
-    deleteDescription: '刪除後無法再用它登入。裝置或密碼管理器中的 Passkey 需自行移除。',
+    deleteDescription:
+      '刪除後無法再用它登入，其他裝置上的登入也會被登出。裝置或密碼管理器中的 Passkey 需自行移除。',
     notConfigured: '管理員需先設定環境變數 CERTSILO_PUBLIC_URL，才能使用 Passkey。',
     wrongOrigin: 'Passkey 只能在 {origin} 新增與使用。',
     unsupported: '此瀏覽器不支援 Passkey。',

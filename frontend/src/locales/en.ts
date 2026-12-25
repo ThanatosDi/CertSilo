@@ -108,7 +108,7 @@ export default {
     neverUsed: 'Never used',
     deleteNamed: 'Delete passkey "{name}"',
     deleteDescription:
-      'It can no longer be used to sign in. Remove it from your device or password manager yourself.',
+      'It can no longer be used to sign in, and your other devices are signed out. Remove it from your device or password manager yourself.',
     notConfigured:
       'An administrator has to set the environment variable CERTSILO_PUBLIC_URL before passkeys can be used.',
     wrongOrigin: 'Passkeys can only be added and used at {origin}.',

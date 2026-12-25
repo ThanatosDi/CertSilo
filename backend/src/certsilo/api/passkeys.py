@@ -13,6 +13,7 @@ from certsilo.api.deps import (
     CipherDep,
     CurrentUser,
     SessionDep,
+    SessionToken,
     SettingsDep,
     client_ip,
 )
@@ -181,13 +182,16 @@ def delete_passkey(
     cipher: CipherDep,
     settings: SettingsDep,
     audit: AuditDep,
+    token: SessionToken = None,
 ):
+    """Signs out the other sessions too: whoever has a lost device may have used it already."""
     # Locked before the user, in the same order as when signing in: otherwise the two can deadlock.
     passkey = session.get(Passkey, passkey_id, with_for_update=True)
     if passkey is None or passkey.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "passkey not found")
     _confirm(body, session, user, cipher, settings, audit, auth.PASSKEY_DELETE)
     session.delete(passkey)
+    auth.revoke_user_sessions(session, user, keep_token=token)
     audit.record(
         auth.PASSKEY_DELETE,
         target_type="passkey",

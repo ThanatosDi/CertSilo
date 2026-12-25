@@ -85,7 +85,7 @@ cd frontend && pnpm build
   - 需設定 `CERTSILO_PUBLIC_URL`（使用者開啟 Web UI 的網址，例如 `https://certsilo.example.com`）。必須是 HTTPS 與網域名稱；只有 `localhost` 可用 HTTP，IP 位址不能使用。未設定時不提供 Passkey。
   - Passkey 綁定該網域名稱：更換網域後，所有使用者都要重新新增。從其他網址開啟時，登入頁不顯示按鈕。
   - 驗證器必須確認使用者（指紋、臉部、PIN），因此用 Passkey 登入不再要求兩步驟驗證碼。新增與刪除都要輸入目前密碼；已啟用兩步驟驗證時還要輸入驗證碼。
-  - 變更密碼不會移除 Passkey。懷疑帳號遭他人使用時，除了更換密碼，也要執行 `certsilo user delete-passkeys <username>`，會同時登出該帳號的全部 session。裝置遺失時，由本人在帳號頁面刪除該 Passkey。
+  - 變更密碼不會移除 Passkey。懷疑帳號遭他人使用時，除了更換密碼，也要執行 `certsilo user delete-passkeys <username>`，會同時登出該帳號的全部 session。裝置遺失時，由本人在帳號頁面刪除該 Passkey，會同時登出其他裝置上的 session。
 - **Audit log**：登入 / 登出 / 變更密碼、兩步驟驗證與 Passkey 的設定、ACME account / DNS Provider / Secret Manager / 憑證的變更、worker 的簽發與續期結果、CLI 的使用者操作。紀錄與變更在同一個 transaction 寫入；`detail` 只記名稱與欄位名，不記任何密鑰或密碼。Web UI：系統設定 → Audit log（`/settings/audit-logs`）。超過 `CERTSILO_AUDIT_RETENTION_DAYS`（預設 180，`0` 為永久保留）天的紀錄每天自動刪除。
 
 ## 測試簽發、編輯、撤銷與刪除
