@@ -13,6 +13,8 @@ session cycle, the same model Dockhand uses:
 - pass-cli keeps one session per user server-side, so cycles are serialized
   with a file lock (per container).
 - ``item view pass://vault/item/field`` prints the bare value plus a newline.
+- A login that cannot reach Proton is tried again; other failures (e.g. an invalid
+  PAT) are not.
 - pass-cli stderr may contain item names or values, so only known causes are
   repeated in error messages. Other login failures are logged without the PAT:
   no item has been read at that point.
@@ -22,11 +24,13 @@ Docs: https://protonpass.github.io/pass-cli/commands/personal-access-token
 """
 
 import fcntl
+import logging
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -45,9 +49,15 @@ from certsilo.secrets.base import (
 )
 from certsilo.secrets.registry import register
 
+log = logging.getLogger(__name__)
+
 LOGIN_TIMEOUT_SECONDS = 30
 COMMAND_TIMEOUT_SECONDS = 30
 LOGOUT_TIMEOUT_SECONDS = 10
+# Waits before trying a login again. None is started after the limit: a user may be waiting,
+# and reverse proxies often give up after 60 seconds.
+LOGIN_RETRY_DELAYS = (2, 5)
+LOGIN_RETRY_LIMIT_SECONDS = 40
 
 # pass-cli parses the PAT as ``pst_<64 chars>::<base64url key>``.
 _TOKEN_RE = re.compile(r"^pst_[^\s:]{64}::[A-Za-z0-9_-]+$")
@@ -58,6 +68,10 @@ _KNOWN_CAUSES = (
     "Invalid personal access token token format. Expected format: pst_<token>::<key>",
     "Already authenticated",
 )
+
+# How pass-cli reports that it did not reach Proton: connection lost or timed out; DNS, connect
+# or proxy failure.
+_CONNECTION_ERRORS = ("error during transmission", "failed to connect to host")
 
 _CHILD_ENV_PASSTHROUGH = (
     "HTTP_PROXY",
@@ -81,6 +95,10 @@ class ProtonPassCredentials(BaseModel):
         if not _TOKEN_RE.match(v.get_secret_value()):
             raise ValueError("expected format pst_<64 chars>::<key>; copy the whole token")
         return v
+
+
+class ProtonUnreachable(SecretBackendError):
+    """No answer from Proton; trying again may help."""
 
 
 def _failure_reason(stderr: str) -> str | None:
@@ -139,18 +157,39 @@ class ProtonPassBackend(ExternalSecretBackend):
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise SecretBackendError(f"pass-cli {args[0]} timed out after {timeout}s") from exc
+            raise ProtonUnreachable(f"pass-cli {args[0]} timed out after {timeout}s") from exc
         if proc.returncode != 0:
             reason = _failure_reason(proc.stderr)
+            error = SecretBackendError
             if reason is None:
                 reason = f"exit code {proc.returncode}"
+                if any(text in proc.stderr for text in _CONNECTION_ERRORS):
+                    reason, error = "could not connect to Proton", ProtonUnreachable
                 if with_token:
                     token = self.credentials.personal_access_token.get_secret_value()
                     what = f"pass-cli {args[0]} failed, exit code {proc.returncode}"
                     log_failure(what, proc.stderr, [token, *token.split("::")])
                     reason += f" {SEE_LOG}"
-            raise SecretBackendError(f"pass-cli {args[0]} failed: {reason}")
+            raise error(f"pass-cli {args[0]} failed: {reason}")
         return proc.stdout
+
+    def _login(self, root: Path) -> Path:
+        """Return the directory of a new session. The caller deletes it."""
+        started = time.monotonic()
+        delays = iter(LOGIN_RETRY_DELAYS)
+        while True:
+            # A new one for each attempt: a failed login leaves files behind.
+            session_dir = Path(tempfile.mkdtemp(prefix="session-", dir=root))
+            try:
+                self._run(session_dir, ["login"], timeout=LOGIN_TIMEOUT_SECONDS, with_token=True)
+                return session_dir
+            except BaseException as exc:
+                shutil.rmtree(session_dir, ignore_errors=True)
+                delay = next(delays, None) if isinstance(exc, ProtonUnreachable) else None
+                if delay is None or time.monotonic() - started > LOGIN_RETRY_LIMIT_SECONDS:
+                    raise
+            log.warning("could not reach Proton; trying to log in again in %d s", delay)
+            time.sleep(delay)
 
     @contextmanager
     def _session(self) -> Iterator[Path]:
@@ -159,9 +198,8 @@ class ProtonPassBackend(ExternalSecretBackend):
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         with open(root / ".lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            session_dir = Path(tempfile.mkdtemp(prefix="session-", dir=root))
+            session_dir = self._login(root)
             try:
-                self._run(session_dir, ["login"], timeout=LOGIN_TIMEOUT_SECONDS, with_token=True)
                 try:
                     yield session_dir
                 finally:

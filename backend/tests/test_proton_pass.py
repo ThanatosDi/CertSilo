@@ -90,6 +90,7 @@ def test_bad_token_reports_known_cause(fake_cli):
     backend = ProtonPassBackend.from_dict({"personal_access_token": other})
     with pytest.raises(SecretBackendError, match="invalid, expired or has been deleted"):
         backend.health_check()
+    assert [c[0] for c in _calls(fake_cli.log)] == ["login"]  # not tried again
     assert [p.name for p in fake_cli.home.iterdir()] == [".lock"]
 
 
@@ -108,12 +109,92 @@ def test_unknown_login_failure_is_logged_without_the_token(fake_cli, monkeypatch
     assert key not in caplog.text
 
 
+TIMED_OUT = "failed to authenticate: auth layer: error during transmission: timed out"
+NO_DNS = "failed to connect to host: error resolving destination: unknown error errno=None"
+
+
+@pytest.fixture
+def flaky(fake_cli, monkeypatch):
+    """The first logins fail with ``errors`` (stderr, or None: pass-cli hangs)."""
+    errors, sleeps, clock = [], [], [0.0]
+    run = proton_pass.subprocess.run
+
+    def _run(command, **kwargs):
+        if command[1] == "login" and errors:
+            error = errors.pop(0)
+            clock[0] += 17 if error else kwargs["timeout"]
+            session_dir = kwargs["env"]["PROTON_PASS_SESSION_DIR"]
+            with open(fake_cli.log, "a") as log:
+                log.write(f"login|token|{session_dir}|fs\n")
+            if error is None:
+                raise proton_pass.subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return SimpleNamespace(returncode=1, stdout="", stderr=error)
+        return run(command, **kwargs)
+
+    def _sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(proton_pass.subprocess, "run", _run)
+    monkeypatch.setattr(proton_pass.time, "sleep", _sleep)
+    monkeypatch.setattr(proton_pass.time, "monotonic", lambda: clock[0])
+    return SimpleNamespace(errors=errors, sleeps=sleeps, log=fake_cli.log, home=fake_cli.home)
+
+
+@pytest.mark.parametrize("errors", [[TIMED_OUT], [NO_DNS, TIMED_OUT], [None]])
+def test_login_is_retried_when_proton_is_not_reached(flaky, errors):
+    flaky.errors.extend(errors)
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    assert backend.resolve("pass://v/i/a") == "value-of-pass://v/i/a"
+    calls = _calls(flaky.log)
+    assert [c[0] for c in calls] == ["login"] * (len(errors) + 1) + ["item", "logout"]
+    assert len({c[2] for c in calls}) == len(errors) + 1  # a new directory for each attempt
+    assert flaky.sleeps == [2, 5][: len(errors)]
+    assert [p.name for p in flaky.home.iterdir()] == [".lock"]
+
+
+@pytest.mark.parametrize(
+    ("errors", "attempts", "message"),
+    [
+        (
+            [TIMED_OUT] * 5,
+            3,
+            "pass-cli login failed: could not connect to Proton (see the container log)",
+        ),
+        ([None] * 5, 2, "pass-cli login timed out after 30s"),  # no third one after 62 s
+        (["HTTP 429"] * 5, 1, "pass-cli login failed: exit code 1 (see the container log)"),
+    ],
+)
+def test_login_gives_up(flaky, errors, attempts, message):
+    flaky.errors.extend(errors)
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(SecretBackendError) as exc:
+        backend.health_check()
+    assert str(exc.value) == message
+    assert [c[0] for c in _calls(flaky.log)] == ["login"] * attempts
+    assert [p.name for p in flaky.home.iterdir()] == [".lock"]
+
+
 def test_unknown_stderr_is_not_echoed_and_session_still_closed(fake_cli, caplog):
     backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
     with pytest.raises(SecretResolveError) as exc:
         backend.resolve_many({"A": "pass://v/i/missing"})
     assert "secret-name" not in str(exc.value) + caplog.text
     assert [c[0] for c in _calls(fake_cli.log)] == ["login", "item", "logout"]
+
+
+def test_session_is_removed_when_logout_cannot_run(fake_cli, monkeypatch):
+    run = proton_pass.subprocess.run
+
+    def _run(command, **kwargs):
+        if command[1] == "logout":
+            raise OSError("cannot fork")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(proton_pass.subprocess, "run", _run)
+    with pytest.raises(OSError, match="cannot fork"):
+        ProtonPassBackend.from_dict({"personal_access_token": PAT}).health_check()
+    assert [p.name for p in fake_cli.home.iterdir()] == [".lock"]
 
 
 def test_bin_must_be_absolute(monkeypatch):
