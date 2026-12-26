@@ -936,6 +936,11 @@ export interface components {
              * @enum {string}
              */
             time_format: "12h" | "24h";
+            /**
+             * Session Max Days
+             * @default 7
+             */
+            session_max_days: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

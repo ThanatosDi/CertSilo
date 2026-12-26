@@ -267,6 +267,9 @@ export default {
     timeFormat12: '12-hour',
     timeFormat24: '24-hour',
     preview: 'Current time: {time}',
+    sessionDays: 'Days until sign-in expires',
+    sessionDaysHint:
+      'Counted from signing in; after that, users have to sign in again, even if they were active. {min} to {max} days. A shorter value applies at once to everyone who is signed in, including you.',
     saved: 'Saved',
   },
   notifications: {

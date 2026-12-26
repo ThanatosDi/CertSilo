@@ -253,6 +253,9 @@ export default {
     timeFormat12: '12 小時制',
     timeFormat24: '24 小時制',
     preview: '現在時間：{time}',
+    sessionDays: '登入有效天數',
+    sessionDaysHint:
+      '從登入時間起算，到期後必須重新登入，持續使用也不會延長。可填 {min}–{max} 天。縮短後立即套用到已登入的使用者，包括你自己。',
     saved: '已儲存',
   },
   notifications: {

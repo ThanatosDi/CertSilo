@@ -19,7 +19,7 @@ from certsilo.notifications import Event, certificate_message
 from certsilo.notifications import test_message as build_test_message
 
 API = "/api/settings/general"
-DEFAULTS = {"language": "zh-TW", "timezone": None, "time_format": "12h"}
+DEFAULTS = {"language": "zh-TW", "timezone": None, "time_format": "12h", "session_max_days": 7}
 
 
 @pytest.fixture
@@ -43,13 +43,14 @@ def ctx():
 def test_defaults_and_update(ctx):
     assert ctx.client.get(API).json() == DEFAULTS
     for value in (
-        {"language": "en", "timezone": "Asia/Taipei", "time_format": "24h"},
+        {"language": "en", "timezone": "Asia/Taipei", "time_format": "24h", "session_max_days": 30},
         {
             "language": "en",
             "timezone": "Asia/Calcutta",
             "time_format": "24h",
+            "session_max_days": 30,
         },  # an old name browsers still report
-        {"language": "en", "timezone": None, "time_format": "12h"},
+        {"language": "en", "timezone": None, "time_format": "12h", "session_max_days": 1},
     ):
         assert ctx.client.put(API, json=value).json() == value
         assert ctx.client.get(API).json() == value
@@ -66,6 +67,10 @@ def test_defaults_and_update(ctx):
         {"time_format": "13h"},
         {"timezone": "Mars/Base"},
         {"timezone": "../etc/passwd"},
+        {"session_max_days": 0},
+        {"session_max_days": 31},
+        {"session_max_days": 1.5},
+        {"session_max_days": None},
     ],
 )
 def test_rejects_unknown_values(ctx, value):
@@ -76,15 +81,20 @@ def test_rejects_unknown_values(ctx, value):
 def test_value_stored_before_a_setting_existed(ctx):
     ctx.session.add(SystemSetting(key="general", value={"language": "en", "timezone": "UTC"}))
     ctx.session.commit()
-    expected = {"language": "en", "timezone": "UTC", "time_format": "12h"}
+    expected = {**DEFAULTS, "language": "en", "timezone": "UTC"}
     assert ctx.client.get(API).json() == expected
 
 
 def test_stored_value_no_longer_valid(ctx):
-    value = {"language": "en", "timezone": "Mars/Base", "time_format": "24h"}
+    value = {
+        "language": "en",
+        "timezone": "Mars/Base",
+        "time_format": "24h",
+        "session_max_days": 365,
+    }
     ctx.session.add(SystemSetting(key="general", value=value))
     ctx.session.commit()
-    expected = {"language": "en", "timezone": None, "time_format": "24h"}
+    expected = {**DEFAULTS, "language": "en", "time_format": "24h"}
     assert ctx.client.get(API).json() == expected
     corrected = {**expected, "timezone": "Asia/Taipei"}
     assert ctx.client.put(API, json=corrected).json() == corrected
