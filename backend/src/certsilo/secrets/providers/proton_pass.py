@@ -56,8 +56,9 @@ COMMAND_TIMEOUT_SECONDS = 30
 LOGOUT_TIMEOUT_SECONDS = 10
 # Waits before trying a login again.
 LOGIN_RETRY_DELAYS = (2, 5)
-# For all attempts and waits together: a user may be waiting, and reverse proxies often give up
-# after 60 seconds. The last attempt gets what is left, and is skipped if that is too short.
+# For all attempts and waits together, also the wait for the lock: a user may be waiting, and
+# reverse proxies often give up after 60 seconds. A retry gets what is left, and is skipped if
+# that is too short. The first attempt always gets its full time.
 LOGIN_TOTAL_SECONDS = 50
 LOGIN_MIN_ATTEMPT_SECONDS = 5
 
@@ -175,9 +176,8 @@ class ProtonPassBackend(ExternalSecretBackend):
             raise error(f"pass-cli {args[0]} failed: {reason}")
         return proc.stdout
 
-    def _login(self, root: Path) -> Path:
+    def _login(self, root: Path, deadline: float) -> Path:
         """Return the directory of a new session. The caller deletes it."""
-        deadline = time.monotonic() + LOGIN_TOTAL_SECONDS
         timeout = LOGIN_TIMEOUT_SECONDS
         delays = iter(LOGIN_RETRY_DELAYS)
         while True:
@@ -202,9 +202,10 @@ class ProtonPassBackend(ExternalSecretBackend):
         """Login -> yield session dir -> logout, serialized and fully cleaned up."""
         root = get_settings().proton_pass_home
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        deadline = time.monotonic() + LOGIN_TOTAL_SECONDS
         with open(root / ".lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            session_dir = self._login(root)
+            session_dir = self._login(root, deadline)
             try:
                 try:
                     yield session_dir

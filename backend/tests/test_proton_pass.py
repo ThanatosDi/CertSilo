@@ -191,6 +191,20 @@ def test_login_gives_up(flaky, errors, attempts, seconds, message):
     assert [p.name for p in flaky.home.iterdir()] == [".lock"]
 
 
+def test_waiting_for_the_lock_counts_as_login_time(flaky, monkeypatch):
+    def _flock(*_):
+        flaky.clock[0] += 50
+
+    monkeypatch.setattr(proton_pass.fcntl, "flock", _flock)
+    flaky.errors.extend([(3, TIMED_OUT)] * 5)
+    backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(SecretBackendError, match="could not connect to Proton"):
+        backend.health_check()
+    assert flaky.clock[0] == 53  # tried once, not again
+    flaky.errors.clear()
+    backend.health_check()
+
+
 def test_unknown_stderr_is_not_echoed_and_session_still_closed(fake_cli, caplog):
     backend = ProtonPassBackend.from_dict({"personal_access_token": PAT})
     with pytest.raises(SecretResolveError) as exc:
