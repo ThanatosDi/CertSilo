@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Start compose.yml with the image in CERTSILO_IMAGE, in a separate project, and check that it
+# works. Port 8080 must be free.
+set -euo pipefail
+
+: "${CERTSILO_IMAGE:?}"
+# Special characters on purpose: they must survive compose.yml, the Redis configuration and the URLs.
+export CERTSILO_ENCRYPTION_KEY='smoke k@y"with\special $chars #1'
+export POSTGRES_PASSWORD='smoke-p@s"s\w/o:d %40#?$x'
+export REDIS_PASSWORD='smoke-r@d"i\s/o:d %40#?$x'
+
+work=$(mktemp -d)
+printf 'services: {db: {volumes: !override [pg:/var/lib/postgresql/data]}}\nvolumes: {pg: }\n' \
+  >"$work/volumes.yml"
+compose=(docker compose --env-file /dev/null -p certsilo-smoke -f compose.yml -f "$work/volumes.yml")
+
+finish() {
+  status=$?
+  [ "$status" -eq 0 ] || "${compose[@]}" logs --tail 100 || true
+  "${compose[@]}" down -v || true
+  rm -r "$work"
+  [ "$status" -eq 0 ] && echo "smoke test passed" || echo "smoke test FAILED"
+}
+trap finish EXIT
+
+"${compose[@]}" up -d --wait --wait-timeout 120
+curl -fsS http://127.0.0.1:8080/api/health
+curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="app">'
+
+echo "smoke test password" |
+  "${compose[@]}" exec -T certsilo certsilo user create smoke --password-stdin
+"${compose[@]}" exec -T certsilo lego --version
+
+# The worker starts after the API: give it some time.
+for _ in $(seq 10); do
+  if "${compose[@]}" exec -T certsilo celery -A certsilo.worker.celery_app inspect ping; then
+    worker=ok
+    break
+  fi
+  sleep 2
+done
+[ "${worker:-}" = ok ]
+
+"${compose[@]}" exec -T redis redis-cli ping | grep -q NOAUTH
+
+# None of the secrets may be visible from outside the containers.
+{
+  "${compose[@]}" config
+  "${compose[@]}" ps -q | xargs docker inspect
+  "${compose[@]}" logs
+} >"$work/output"
+if grep -qE 'smoke (k@y)|smoke-[pr]@' "$work/output"; then
+  echo "a secret is visible in the configuration or the logs" >&2
+  exit 1
+fi

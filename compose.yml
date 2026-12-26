@@ -55,8 +55,8 @@ services:
   # Runs `alembic upgrade head` on startup, before it starts serving requests.
   # Do not scale it: every replica would also run beat and queue duplicate renewals.
   certsilo:
-    # TODO: image not published yet. Fill in the registry path, e.g. ghcr.io/<owner>/certsilo:<tag>
-    image: ""
+    # Set CERTSILO_IMAGE in .env to use a fixed version or an image you built.
+    image: ${CERTSILO_IMAGE:-ghcr.io/thanatosdi/certsilo:latest}
     restart: unless-stopped
     # Time for a running issuance to finish on `docker stop`.
     stop_grace_period: 60s

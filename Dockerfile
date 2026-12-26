@@ -2,7 +2,8 @@
 # and the same container also runs the Celery worker and beat (certsilo.serve).
 
 # ---- frontend build ----
-FROM node:24-slim AS web
+# Its output is the same for every architecture, so it runs on the one of the build machine.
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 RUN corepack enable
 WORKDIR /app
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
@@ -11,7 +12,8 @@ COPY frontend/ .
 RUN pnpm build
 
 # ---- lego binary (checksum-verified) ----
-FROM debian:bookworm-slim AS lego
+# Only downloads, for TARGETARCH.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS lego
 ARG LEGO_VERSION=5.10.3
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
