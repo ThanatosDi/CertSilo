@@ -47,6 +47,12 @@ def test_environment_wins_over_secret_files(secrets, monkeypatch):
     assert settings.encryption_key.get_secret_value() == "key-from-the-environment"
 
 
+def test_password_file_replaces_the_one_in_the_url(secrets, monkeypatch):
+    monkeypatch.setenv("CERTSILO_DATABASE_URL", "postgresql+psycopg://certsilo:old@db/certsilo")
+    settings = Settings(_secrets_dir=secrets)
+    assert make_url(settings.database_url).password == PASSWORD
+
+
 def test_urls_are_unchanged_without_passwords(monkeypatch):
     monkeypatch.setenv("CERTSILO_DATABASE_URL", "postgresql+psycopg://u:p%40ss@db/x")
     monkeypatch.setenv("CERTSILO_REDIS_URL", "redis://:p%40ss@redis:6379/0")

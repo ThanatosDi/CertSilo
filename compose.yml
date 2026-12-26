@@ -2,7 +2,7 @@
 # For local development use compose.dev.yml (builds the image from source).
 #
 # Passwords and the encryption key come from .env. Compose puts them into the containers as files
-# in /run/secrets (Compose 2.20 or later), so that `docker inspect` does not show them.
+# in /run/secrets (Compose 2.21 or later), so that `docker inspect` does not show them.
 
 services:
   db:
@@ -114,12 +114,16 @@ services:
       start_period: 30s
       retries: 5
 
-# Checked before anything is created. Otherwise Compose would create containers without the
-# missing secret, and keep using them after it was added.
-x-required:
-  - ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
-  - ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-  - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+  # Never started. It makes Compose stop before anything is created if a value is missing.
+  # Otherwise Compose would create containers without the secret, and keep using them after it was
+  # added. The profile keeps the values out of the output of `docker compose config`.
+  check-env:
+    image: redis:7-alpine
+    profiles: [ never-start-this ]
+    command:
+      - ${CERTSILO_ENCRYPTION_KEY:?set CERTSILO_ENCRYPTION_KEY in .env}
+      - ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
 
 secrets:
   encryption_key:
