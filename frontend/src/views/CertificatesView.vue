@@ -18,8 +18,10 @@ import {
 } from '@/components/ui/table'
 import { t, tOptional } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 
+const auth = useAuthStore()
 const { formatDateTime } = useSettingsStore()
 const certificates = ref<Schemas['CertificateOut'][]>([])
 
@@ -112,7 +114,7 @@ onUnmounted(() => {
         <h1 class="text-2xl font-semibold">{{ t('nav.certificates') }}</h1>
         <p class="text-sm text-muted-foreground">{{ t('certificates.description') }}</p>
       </div>
-      <NewCertificateDialog @created="load" />
+      <NewCertificateDialog v-if="auth.can('operator')" @created="load" />
     </div>
 
     <Table>
@@ -122,7 +124,7 @@ onUnmounted(() => {
           <TableHead>{{ t('certificates.domains') }}</TableHead>
           <TableHead>{{ t('common.status') }}</TableHead>
           <TableHead>{{ t('certificates.expires') }}</TableHead>
-          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+          <TableHead v-if="auth.can('operator')" class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -171,7 +173,7 @@ onUnmounted(() => {
             </div>
           </TableCell>
           <TableCell>{{ formatDateTime(c.not_after) }}</TableCell>
-          <TableCell class="space-x-2 text-right">
+          <TableCell v-if="auth.can('operator')" class="space-x-2 text-right">
             <Button
               size="sm"
               variant="outline"

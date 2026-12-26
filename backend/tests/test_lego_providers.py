@@ -24,7 +24,7 @@ def get_types(tmp_path):
     list_providers.cache_clear()
     settings = Settings(encryption_key="x" * 16, lego_bin=str(tmp_path / "lego"))
     app.dependency_overrides[get_settings] = lambda: settings
-    app.dependency_overrides[require_user] = lambda: SimpleNamespace()
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="admin")
     yield lambda: TestClient(app).get("/api/dns-providers/types")
     app.dependency_overrides.clear()
     list_providers.cache_clear()

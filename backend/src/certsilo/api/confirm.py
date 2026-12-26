@@ -11,7 +11,9 @@ from certsilo.audit import Auditor
 from certsilo.config import Settings
 from certsilo.crypto import Cipher
 from certsilo.models import User
+from certsilo.schemas import IdentityConfirmation
 
+CODE_REQUIRED = "two-factor code required"  # the frontend compares it
 WRONG_CODE = "the code is incorrect or was already used"
 
 
@@ -52,3 +54,22 @@ def check_code(
 ) -> None:
     if two_factor.use_code(session, user, cipher, code) is None:
         fail(session, user, audit, action, auth.WRONG_CODE, WRONG_CODE)
+
+
+def identity(
+    session: Session,
+    user: User,
+    cipher: Cipher,
+    settings: Settings,
+    audit: Auditor,
+    action: str,
+    body: IdentityConfirmation,
+) -> None:
+    """Password, and code if the user has two-factor authentication. Locks the user."""
+    lock(session, user)
+    check_throttle(session, user, audit, settings, action)
+    check_password(session, user, audit, action, body.current_password)
+    if user.two_factor_enabled:
+        if not body.code:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, CODE_REQUIRED)
+        check_code(session, user, cipher, audit, action, body.code)

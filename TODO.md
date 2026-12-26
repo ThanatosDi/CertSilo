@@ -2,9 +2,6 @@
 
 ## 晚點實作
 
-- [ ] 角色權限：目前所有帳號權限相同（例如唯讀帳號、限制誰能看私鑰）
-- [ ] Web UI 使用者管理：目前只能用 `certsilo user` CLI
-
 - [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
 - [ ] Deploy hooks（暫緩）：簽發或續期後，以 SSH 把憑證送到目標主機並 reload 服務
   - 底線：CertSilo 不能取得目標主機的 root、shell、任意命令或 Docker socket；固定 host key；新增目標需輸入密碼與兩步驟驗證碼

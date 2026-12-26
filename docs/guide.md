@@ -15,7 +15,21 @@
 
 ### 管理帳號
 
-帳號只能用 CLI 管理，目前所有帳號權限相同。密碼至少 12 字元，從提示輸入。
+第一個帳號用 CLI 建立，之後管理員可在「系統設定 → 使用者」管理其他帳號。密碼至少 12 字元。
+
+| 角色 | 可以做什麼 |
+|---|---|
+| 管理員 `admin` | 全部功能，包含使用者、DNS Provider、Secret Manager、通知、一般設定與 Audit log |
+| 操作員 `operator` | 簽發、續期、編輯、撤銷與刪除憑證；管理 ACME 帳號。DNS Provider 與系統總覽只能檢視 |
+| 檢視者 `viewer` | 只能檢視憑證、ACME 帳號、DNS Provider 與系統總覽 |
+
+- 所有角色都能在「帳號」頁面管理自己的密碼、兩步驟驗證與 Passkey。
+- 變更角色立即生效，不必重新登入。
+- 在 Web UI 管理使用者時，每項變更都要輸入管理員自己的密碼；已啟用兩步驟驗證時還要輸入驗證碼。
+- 管理員不能在使用者頁面變更自己的帳號，所以至少會留下一個管理員。
+- 只有管理員能修改 DNS Provider，因為設定內容可以決定要執行的程式，或把密鑰送到指定的網址。
+
+無法登入 Web UI 時使用 CLI，密碼從提示輸入：
 
 ```bash
 docker compose exec certsilo certsilo user <指令> <帳號>
@@ -23,7 +37,8 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 
 | 指令 | 用途 |
 |---|---|
-| `create` | 建立帳號 |
+| `create` | 建立帳號。角色用 `--role` 指定，預設是 `admin` |
+| `set-role` | 變更角色，例如 `set-role alice viewer`。CLI 不檢查是否還有其他管理員 |
 | `set-password` | 重設密碼，並登出該帳號的全部 session |
 | `disable-2fa` | 關閉兩步驟驗證，並登出全部 session。只設定到一半的帳號，只清除未完成的設定，不會登出 |
 | `delete-passkeys` | 刪除全部 Passkey，並登出全部 session |
@@ -34,7 +49,7 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 
 | 情況 | 處理方式 |
 |---|---|
-| 忘記密碼 | `set-password` |
+| 忘記密碼 | 由管理員在「使用者」頁面重設，或 `set-password` |
 | 手機與備用碼都遺失 | `disable-2fa` |
 | 裝有 Passkey 的裝置遺失 | 本人在「帳號」頁面刪除該 Passkey，其他裝置上的登入會一起登出 |
 | 懷疑帳號遭他人使用 | `set-password`，再執行 `delete-passkeys`；變更密碼不會移除 Passkey |
@@ -71,7 +86,7 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 | 登入失敗 | 同一 IP 對同一帳號 5 次；同一 IP 累計 20 次 |
 | 密碼正確但驗證碼錯誤 | 同一帳號 5 次，不分 IP |
 | 變更密碼時輸錯目前密碼 | 同一 IP 對同一帳號 5 次 |
-| 變更兩步驟驗證或 Passkey 時輸錯密碼或驗證碼 | 同一帳號合計 5 次，不分 IP |
+| 變更兩步驟驗證、Passkey 或其他使用者時，輸錯密碼或驗證碼 | 同一帳號合計 5 次，不分 IP |
 
 被拒絕的嘗試不計入次數，登入成功也不會重置次數。可用 `CERTSILO_LOGIN_MAX_FAILURES`、`CERTSILO_LOGIN_MAX_FAILURES_PER_IP`、`CERTSILO_LOGIN_FAILURE_WINDOW_MINUTES` 調整。
 

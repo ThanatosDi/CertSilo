@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from certsilo import auth, two_factor
+from certsilo.api.confirm import CODE_REQUIRED
 from certsilo.api.deps import (
     AuditDep,
     CipherDep,
@@ -19,9 +20,7 @@ from certsilo.schemas import LoginRequest, PasswordChange, UserOut
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 INVALID_LOGIN = "invalid username or password"
-# The frontend compares these two.
-CODE_REQUIRED = "two-factor code required"
-INVALID_CODE = "invalid two-factor code"
+INVALID_CODE = "invalid two-factor code"  # the frontend compares it
 THROTTLED_LOGIN = "too many failed logins, try again later"
 
 

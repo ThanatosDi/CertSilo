@@ -25,7 +25,7 @@ def overview(tmp_path):
             encryption_key="x" * 16, lego_bin=str(lego), proton_pass_bin=str(pass_cli)
         )
         app.dependency_overrides[get_settings] = lambda: settings
-        app.dependency_overrides[require_user] = lambda: SimpleNamespace()
+        app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="admin")
         response = TestClient(app).get("/api/system")
         assert response.status_code == 200
         return {c["id"]: c for c in response.json()["components"]}

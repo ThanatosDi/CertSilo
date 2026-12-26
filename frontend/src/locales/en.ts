@@ -41,7 +41,7 @@ export default {
     password: 'Password',
     submit: 'Log in',
     submitting: 'Logging in…',
-    noAccount: 'No account yet? An administrator can create one with {command}.',
+    noAccount: 'No account yet? Ask an administrator. The first account is created with {command}.',
     usernameArgument: 'username',
     invalid: 'Wrong username or password',
     throttled: 'Too many failed logins. Try again later.',
@@ -246,6 +246,7 @@ export default {
   },
   settings: {
     general: 'General',
+    users: 'Users',
     secretManagers: 'Secret Managers',
     notifications: 'Notifications',
     auditLog: 'Audit log',
@@ -343,7 +344,7 @@ export default {
       secret_manager: 'Secret managers',
       notification_channel: 'Notifications',
       settings: 'General settings',
-      user: 'Users (CLI)',
+      user: 'Users',
     },
     actions: {
       auth: {
@@ -389,6 +390,7 @@ export default {
       audit: { purge: 'Purge old audit log entries' },
       user: {
         create: 'Create user',
+        set_role: 'Change role',
         set_password: 'Reset password',
         disable: 'Disable user',
         enable: 'Enable user',
@@ -396,6 +398,50 @@ export default {
         delete_passkeys: 'Delete all passkeys',
       },
     },
+  },
+  users: {
+    description: 'Who can sign in, and what they may do. Every change asks for your own password.',
+    role: 'Role',
+    roles: { admin: 'Administrator', operator: 'Operator', viewer: 'Viewer' },
+    roleHints: {
+      admin: 'Can use everything, including users, DNS providers and settings.',
+      operator:
+        'Can issue, renew, edit, revoke and delete certificates, and manage ACME accounts. Can only view the rest.',
+      viewer: 'Can only view certificates, ACME accounts, DNS providers and the system overview.',
+    },
+    you: '(you)',
+    lastLogin: 'Last login',
+    ownPassword: 'Your own password',
+    usernameHint: "Letters, digits and . _ {'@'} + -, starting with a letter or digit",
+    createTitle: 'New user',
+    createDescription:
+      'Give them the password in a secure way, and ask them to change it on the account page after signing in.',
+    createSubmit: 'Add',
+    changeRole: 'Change role',
+    roleTitle: 'Change the role of “{name}”',
+    roleDescription: 'Takes effect at once, without signing in again.',
+    roleSubmit: 'Change',
+    passwordTitle: 'Reset the password of “{name}”',
+    passwordDescription:
+      'They are signed out on all devices. Two-factor authentication does not change.',
+    passwordSubmit: 'Reset password',
+    passkeysRemain:
+      'Their passkeys can still sign in. If someone else used the account, delete those too.',
+    disableTitle: 'Disable “{name}”?',
+    disableDescription:
+      'They are signed out at once and cannot sign in again. You can enable them again later.',
+    disableSubmit: 'Disable',
+    enableTitle: 'Enable “{name}” again?',
+    enableDescription: 'They can sign in with their previous password, codes and passkeys.',
+    enableSubmit: 'Enable',
+    twoFactorTitle: 'Turn off two-factor authentication for “{name}”?',
+    twoFactorDescription:
+      'E.g. if the phone and the recovery codes are lost. Then the password alone is enough to sign in. They are signed out on all devices.',
+    twoFactorSubmit: 'Turn off',
+    passkeysTitle: 'Delete all passkeys of “{name}”?',
+    passkeysDescription:
+      'E.g. if a device is lost. They are signed out on all devices and can still sign in with the password.',
+    passkeysSubmit: 'Delete',
   },
   system: {
     description: 'Versions of the runtime and the external tools in this container.',

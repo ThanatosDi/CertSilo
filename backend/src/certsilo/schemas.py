@@ -19,6 +19,8 @@ from pydantic import (
     model_validator,
 )
 
+from certsilo.models import Role
+
 
 class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -309,6 +311,7 @@ class LoginRequest(BaseModel):
 class UserOut(ORM):
     id: uuid.UUID
     username: str
+    role: Role
     last_login_at: datetime | None
 
 
@@ -358,7 +361,7 @@ class PasskeyOut(ORM):
     last_used_at: datetime | None
 
 
-class PasskeyConfirmation(PasswordConfirmation):
+class IdentityConfirmation(PasswordConfirmation):
     code: str | None = Field(default=None, max_length=64)
     """TOTP or recovery code; required if the user has two-factor authentication."""
 
@@ -370,6 +373,33 @@ class PasskeyLogin(BaseModel):
 
 class PasskeyCreate(PasskeyLogin):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+# --- Users -------------------------------------------------------------------
+
+
+class ManagedUserOut(UserOut):
+    is_active: bool
+    two_factor_enabled: bool
+    passkey_count: int = 0
+    created_at: datetime
+
+
+class UserPasswordReset(IdentityConfirmation):
+    new_password: str = Field(min_length=12, max_length=1024)
+
+
+class UserCreate(UserPasswordReset):
+    username: str = Field(max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9._@+-]*$")
+    role: Role
+
+
+class UserRoleUpdate(IdentityConfirmation):
+    role: Role
+
+
+class UserActiveUpdate(IdentityConfirmation):
+    active: bool
 
 
 # --- Audit log -------------------------------------------------------------------

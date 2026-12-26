@@ -146,14 +146,28 @@ class NotificationChannel(TimestampMixin, Base):
 # --- Auth ----------------------------------------------------------------------
 
 
+class Role(enum.StrEnum):
+    """Each one may do everything that the ones after it may."""
+
+    ADMIN = "admin"
+    OPERATOR = "operator"  # certificates and ACME accounts
+    VIEWER = "viewer"  # read only
+
+    def includes(self, other: Role) -> bool:
+        order = list(Role)
+        return order.index(self) <= order.index(other)
+
+
 class User(TimestampMixin, Base):
-    """A Web UI / API user. Created with the ``certsilo user`` CLI."""
+    """A Web UI / API user. The first one is created with the ``certsilo user`` CLI."""
 
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     username: Mapped[str] = mapped_column(String(100), unique=True)  # stored lowercase
     password_hash: Mapped[str] = mapped_column(String(255))  # Argon2id (argon2-cffi)
+    # A ``Role``. No default, so that none is given by accident.
+    role: Mapped[str] = mapped_column(String(20))
     is_active: Mapped[bool] = mapped_column(default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

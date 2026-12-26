@@ -32,7 +32,7 @@ def ctx():
         app.dependency_overrides.update(
             {
                 get_session: lambda: session,
-                require_user: lambda: SimpleNamespace(),
+                require_user: lambda: SimpleNamespace(role="admin"),
                 get_auditor: lambda: Auditor(session=session, actor_name=CLI),
             }
         )

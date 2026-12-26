@@ -23,7 +23,9 @@ import {
 import { t } from '@/i18n'
 import { accountBody, emptyAccountForm, serverLabel } from '@/lib/acme'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
 const accounts = ref<Schemas['AcmeAccountOut'][]>([])
 const certificates = ref<Schemas['CertificateOut'][]>([])
 const loading = ref(true)
@@ -108,7 +110,7 @@ onMounted(load)
           {{ t('acme.description') }}
         </p>
       </div>
-      <Button @click="openCreate">{{ t('common.add') }}</Button>
+      <Button v-if="auth.can('operator')" @click="openCreate">{{ t('common.add') }}</Button>
     </div>
 
     <p v-if="loadError" role="alert" class="text-sm text-destructive">{{ loadError }}</p>
@@ -119,7 +121,7 @@ onMounted(load)
           <TableHead>Email</TableHead>
           <TableHead>{{ t('acme.ca') }}</TableHead>
           <TableHead>{{ t('acme.usedBy') }}</TableHead>
-          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+          <TableHead v-if="auth.can('operator')" class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -129,7 +131,7 @@ onMounted(load)
           <TableCell class="font-mono text-xs whitespace-normal">
             {{ usedBy(a.id).join(', ') || '—' }}
           </TableCell>
-          <TableCell class="text-right">
+          <TableCell v-if="auth.can('operator')" class="text-right">
             <Button
               size="sm"
               variant="destructive"

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Cookie, Depends, HTTPException, Request, status
@@ -8,7 +9,7 @@ from certsilo.auth import SESSION_COOKIE, resolve_session
 from certsilo.config import Settings, get_settings
 from certsilo.crypto import Cipher, get_cipher
 from certsilo.db import get_session
-from certsilo.models import User, UserSession
+from certsilo.models import Role, User, UserSession
 
 SessionDep = Annotated[Session, Depends(get_session)]
 CipherDep = Annotated[Cipher, Depends(get_cipher)]
@@ -39,6 +40,17 @@ def require_user(login: LoginSessionDep) -> User:
 
 
 CurrentUser = Annotated[User, Depends(require_user)]
+
+
+def require_role(role: Role, *, read: Role | None = None) -> Callable[..., None]:
+    """Dependency: at least ``role``, or ``read`` for requests that change nothing."""
+
+    def check(request: Request, user: CurrentUser) -> None:
+        needed = read if read and request.method in ("GET", "HEAD") else role
+        if not Role(user.role).includes(needed):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "not allowed for your role")
+
+    return check
 
 
 def get_auditor(request: Request, session: SessionDep, user: CurrentUser) -> Auditor:
