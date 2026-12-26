@@ -68,7 +68,7 @@ def certificate_file(settings: Settings, account_id: str, cert_name: str) -> Pat
     return account_path(settings, account_id) / "certificates" / f"{cert_name}.crt"
 
 
-# Everything lego may write for one certificate (cmd/internal/storage in lego 5.9).
+# Everything lego may write for one certificate (cmd/internal/storage in lego 5.10).
 _CERTIFICATE_SUFFIXES = (".crt", ".issuer.crt", ".key", ".json", ".pem", ".pfx")
 
 

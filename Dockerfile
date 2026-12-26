@@ -12,7 +12,7 @@ RUN pnpm build
 
 # ---- lego binary (checksum-verified) ----
 FROM debian:bookworm-slim AS lego
-ARG LEGO_VERSION=5.9.0
+ARG LEGO_VERSION=5.10.3
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
