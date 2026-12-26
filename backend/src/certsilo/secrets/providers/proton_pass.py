@@ -54,10 +54,12 @@ log = logging.getLogger(__name__)
 LOGIN_TIMEOUT_SECONDS = 30
 COMMAND_TIMEOUT_SECONDS = 30
 LOGOUT_TIMEOUT_SECONDS = 10
-# Waits before trying a login again. None is started after the limit: a user may be waiting,
-# and reverse proxies often give up after 60 seconds.
+# Waits before trying a login again.
 LOGIN_RETRY_DELAYS = (2, 5)
-LOGIN_RETRY_LIMIT_SECONDS = 40
+# For all attempts and waits together: a user may be waiting, and reverse proxies often give up
+# after 60 seconds. The last attempt gets what is left, and is skipped if that is too short.
+LOGIN_TOTAL_SECONDS = 50
+LOGIN_MIN_ATTEMPT_SECONDS = 5
 
 # pass-cli parses the PAT as ``pst_<64 chars>::<base64url key>``.
 _TOKEN_RE = re.compile(r"^pst_[^\s:]{64}::[A-Za-z0-9_-]+$")
@@ -140,7 +142,7 @@ class ProtonPassBackend(ExternalSecretBackend):
         return env
 
     def _run(
-        self, session_dir: Path, args: list[str], *, timeout: int, with_token: bool = False
+        self, session_dir: Path, args: list[str], *, timeout: float, with_token: bool = False
     ) -> str:
         bin_ = self._bin()
         if bin_ is None:
@@ -157,7 +159,7 @@ class ProtonPassBackend(ExternalSecretBackend):
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise ProtonUnreachable(f"pass-cli {args[0]} timed out after {timeout}s") from exc
+            raise ProtonUnreachable(f"pass-cli {args[0]} timed out after {timeout:.0f}s") from exc
         if proc.returncode != 0:
             reason = _failure_reason(proc.stderr)
             error = SecretBackendError
@@ -175,18 +177,22 @@ class ProtonPassBackend(ExternalSecretBackend):
 
     def _login(self, root: Path) -> Path:
         """Return the directory of a new session. The caller deletes it."""
-        started = time.monotonic()
+        deadline = time.monotonic() + LOGIN_TOTAL_SECONDS
+        timeout = LOGIN_TIMEOUT_SECONDS
         delays = iter(LOGIN_RETRY_DELAYS)
         while True:
             # A new one for each attempt: a failed login leaves files behind.
             session_dir = Path(tempfile.mkdtemp(prefix="session-", dir=root))
             try:
-                self._run(session_dir, ["login"], timeout=LOGIN_TIMEOUT_SECONDS, with_token=True)
+                self._run(session_dir, ["login"], timeout=timeout, with_token=True)
                 return session_dir
             except BaseException as exc:
                 shutil.rmtree(session_dir, ignore_errors=True)
                 delay = next(delays, None) if isinstance(exc, ProtonUnreachable) else None
-                if delay is None or time.monotonic() - started > LOGIN_RETRY_LIMIT_SECONDS:
+                if delay is None:
+                    raise
+                timeout = min(LOGIN_TIMEOUT_SECONDS, deadline - time.monotonic() - delay)
+                if timeout < LOGIN_MIN_ATTEMPT_SECONDS:
                     raise
             log.warning("could not reach Proton; trying to log in again in %d s", delay)
             time.sleep(delay)
