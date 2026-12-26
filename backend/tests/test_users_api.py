@@ -205,3 +205,21 @@ def test_unknown_user(client, user):
     login(client)
     url = "/api/users/00000000-0000-0000-0000-000000000000/role"
     assert client.post(url, json={**CONFIRM, "role": "viewer"}).status_code == 404
+
+
+def test_duplicate_name_uses_up_the_code(client, user, bob, clock):
+    secret, _ = enable_2fa(client, clock)
+    body = {**CONFIRM, "username": "bob", "new_password": NEW_PASSWORD, "role": "viewer"}
+    body["code"] = code_at(secret, clock.now)
+    assert client.post("/api/users", json=body).status_code == 409
+    assert client.post("/api/users", json=body | {"username": "carol"}).status_code == 400
+
+
+def test_name_taken_by_a_simultaneous_request(client, user, bob, clock, monkeypatch):
+    """Only noticed by the database; the code is used up all the same."""
+    secret, _ = enable_2fa(client, clock)
+    monkeypatch.setattr(auth, "get_user_by_username", lambda *_: None)
+    body = {**CONFIRM, "username": "bob", "new_password": NEW_PASSWORD, "role": "viewer"}
+    body["code"] = code_at(secret, clock.now)
+    assert client.post("/api/users", json=body).status_code == 409
+    assert client.post("/api/users", json=body | {"username": "carol"}).status_code == 400

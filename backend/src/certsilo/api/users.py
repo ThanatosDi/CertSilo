@@ -92,9 +92,10 @@ def create_user(
 ):
     _authorize(session, user, body, cipher, settings, audit, auth.USER_CREATE)
     try:
-        created = auth.create_user(session, body.username, body.new_password, body.role)
+        with session.begin_nested():
+            created = auth.create_user(session, body.username, body.new_password, body.role)
     except (ValueError, IntegrityError) as exc:
-        session.rollback()
+        session.commit()  # the code is used up
         message = "user already exists" if isinstance(exc, IntegrityError) else str(exc)
         raise HTTPException(status.HTTP_409_CONFLICT, message) from exc
     audit.record(
