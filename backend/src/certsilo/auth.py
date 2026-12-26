@@ -2,7 +2,8 @@
 
 - Passwords: Argon2id via argon2-cffi ``PasswordHasher``.
 - Sessions: the cookie holds 32 random bytes (urlsafe); the DB stores only SHA-256 of it,
-  so a DB leak does not leak usable sessions. Idle timeout, extended on use.
+  so a DB leak does not leak usable sessions. Idle timeout, extended on use, but never past
+  ``session_max_days`` (general settings) after the login.
 - Login throttling counts recent failed ``auth.login`` audit rows per username + IP, and per IP.
   Wrong current passwords when changing a password are limited the same way.
 - Two-factor codes: see ``certsilo.two_factor``; their throttling is here.
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from certsilo.audit import Auditor
 from certsilo.config import Settings
+from certsilo.general_settings import load_general_settings
 from certsilo.models import AuditLog, User, UserSession
 
 SESSION_COOKIE = "certsilo_session"
@@ -124,6 +126,10 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _max_age(session: Session) -> timedelta:
+    return timedelta(days=load_general_settings(session).session_max_days)
+
+
 def create_session(
     session: Session,
     user: User,
@@ -136,16 +142,19 @@ def create_session(
     # Opportunistic cleanup; keeps the table small without a scheduled job.
     session.execute(delete(UserSession).where(UserSession.expires_at < now()))
     token = secrets.token_urlsafe(32)
+    current = now()
     session.add(
         UserSession(
             token_hash=_token_hash(token),
             user_id=user.id,
-            expires_at=now() + timedelta(hours=settings.session_ttl_hours),
+            created_at=current,
+            expires_at=current
+            + min(timedelta(hours=settings.session_ttl_hours), _max_age(session)),
             ip=ip,
             user_agent=(user_agent or "")[:255] or None,
         )
     )
-    user.last_login_at = now()
+    user.last_login_at = current
     return token
 
 
@@ -157,15 +166,25 @@ def resolve_session(session: Session, token: str | None, settings: Settings) -> 
     if row is None:
         return None
     current = now()
-    if as_utc(row.expires_at) <= current or not row.user.is_active:
+    # From created_at each time, so that a changed setting applies to existing sessions.
+    deadline = as_utc(row.created_at) + _max_age(session)
+    if min(as_utc(row.expires_at), deadline) <= current or not row.user.is_active:
         session.delete(row)
         session.commit()
         return None
-    ttl = timedelta(hours=settings.session_ttl_hours)
-    if as_utc(row.expires_at) - current < ttl - _EXTEND_GRANULARITY:
-        row.expires_at = current + ttl
+    expires = min(current + timedelta(hours=settings.session_ttl_hours), deadline)
+    if expires - as_utc(row.expires_at) > _EXTEND_GRANULARITY:
+        row.expires_at = expires
         session.commit()
     return row
+
+
+def delete_sessions_older_than(session: Session, days: int) -> None:
+    session.execute(
+        delete(UserSession).where(UserSession.created_at <= now() - timedelta(days=days)),
+        # Not compared in Python: SQLite returned naive datetimes for the loaded rows.
+        execution_options={"synchronize_session": False},
+    )
 
 
 def revoke_session(session: Session, token: str | None) -> None:

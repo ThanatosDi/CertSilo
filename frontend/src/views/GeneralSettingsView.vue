@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 
 import SearchCombobox from '@/components/SearchCombobox.vue'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -26,6 +27,9 @@ const TIME_FORMATS: { value: TimeFormat; label: MessageKey }[] = [
   { value: '24h', label: 'general.timeFormat24' },
 ]
 
+/** Same as in the API. */
+const SESSION_DAYS = { min: 1, max: 30, default: 7 }
+
 const settings = useSettingsStore()
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 1000) })
 
@@ -33,6 +37,7 @@ const form = ref({
   language: 'zh-TW' as Language,
   timezone: AUTO,
   time_format: '12h' as TimeFormat,
+  session_max_days: SESSION_DAYS.default,
 })
 const loaded = ref(false)
 const saving = ref(false)
@@ -44,7 +49,8 @@ const changed = computed(
   () =>
     form.value.language !== settings.general?.language ||
     timezone.value !== (settings.general?.timezone ?? null) ||
-    form.value.time_format !== settings.general?.time_format,
+    form.value.time_format !== settings.general?.time_format ||
+    form.value.session_max_days !== settings.general?.session_max_days,
 )
 
 /** Current offset, e.g. "GMT+8"; empty if this browser does not know the time zone. */
@@ -86,11 +92,12 @@ const preview = computed(() => {
 watch(form, () => (saved.value = false), { deep: true })
 
 function reset() {
-  const { language, timezone: zone, time_format } = settings.general!
+  const { language, timezone: zone, time_format, session_max_days } = settings.general!
   form.value = {
     language: language ?? 'zh-TW',
     timezone: zone ?? AUTO,
     time_format: time_format ?? '12h',
+    session_max_days: session_max_days ?? SESSION_DAYS.default,
   }
 }
 
@@ -177,6 +184,24 @@ onMounted(async () => {
         </div>
 
         <p class="text-sm">{{ preview }}</p>
+
+        <div class="space-y-2">
+          <Label for="general-session-days">{{ t('general.sessionDays') }}</Label>
+          <Input
+            id="general-session-days"
+            v-model.number="form.session_max_days"
+            type="number"
+            inputmode="numeric"
+            required
+            step="1"
+            :min="SESSION_DAYS.min"
+            :max="SESSION_DAYS.max"
+            aria-describedby="general-session-days-hint"
+          />
+          <p id="general-session-days-hint" class="text-xs text-muted-foreground">
+            {{ t('general.sessionDaysHint', { min: SESSION_DAYS.min, max: SESSION_DAYS.max }) }}
+          </p>
+        </div>
       </template>
 
       <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>

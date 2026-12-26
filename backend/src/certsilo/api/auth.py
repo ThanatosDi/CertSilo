@@ -26,7 +26,7 @@ THROTTLED_LOGIN = "too many failed logins, try again later"
 
 
 def _set_cookie(response: Response, token: str, secure: bool) -> None:
-    # No max_age: a browser-session cookie; the server enforces the idle timeout.
+    # No max_age: a browser-session cookie; the server enforces both timeouts.
     response.set_cookie(
         auth.SESSION_COOKIE, token, httponly=True, secure=secure, samesite="strict", path="/"
     )

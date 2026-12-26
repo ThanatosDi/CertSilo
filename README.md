@@ -70,7 +70,7 @@ cd frontend && pnpm build
 
 ## 登入與 Audit log
 
-- **登入**：Session cookie（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`）。Cookie 只放隨機 token，DB 只存其 SHA-256；登出即刪除伺服器端 session。閒置 `CERTSILO_SESSION_TTL_HOURS`（預設 12）小時後失效，每次請求自動延長。
+- **登入**：Session cookie（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`）。Cookie 只放隨機 token，DB 只存其 SHA-256；登出即刪除伺服器端 session。閒置 `CERTSILO_SESSION_TTL_HOURS`（預設 12）小時後失效，每次請求自動延長；但登入滿一定天數後一律失效，須重新登入。天數在「系統設定 → 一般」設定（1–30，預設 7），修改後也套用到已登入的 session。
 - **帳號**：只能用 CLI 建立（`certsilo user ...`），目前所有帳號權限相同。密碼以 Argon2id 雜湊。變更密碼會登出該帳號的其他 session；CLI 重設密碼或停用帳號會登出全部 session。
 - **兩步驟驗證**：選用，每個使用者在側邊欄「帳號」頁面（`/account`，也可變更密碼）為自己設定。使用 TOTP（PyOTP；6 位數、30 秒），支援一般驗證器 App。QR code 在瀏覽器內產生。啟用後會登出該帳號的其他 session，並顯示 10 組備用碼，每組只能用一次。
   - 金鑰以 `CERTSILO_ENCRYPTION_KEY` 加密存在 DB；備用碼只存 SHA-256。每個驗證碼只接受一次，容許前後 30 秒的時間誤差，伺服器時間必須正確。

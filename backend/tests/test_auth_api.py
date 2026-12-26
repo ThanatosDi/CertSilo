@@ -19,6 +19,7 @@ from certsilo import auth
 from certsilo.config import Settings, get_settings
 from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
+from certsilo.general_settings import GeneralSettings, store_general_settings
 from certsilo.main import app
 from certsilo.models import AuditLog, Base, UsedPasskeyChallenge, User, UserSession
 
@@ -255,6 +256,86 @@ def test_session_is_extended_on_use(client, user, db):
     with db() as s:
         expires = auth.as_utc(s.scalar(select(UserSession.expires_at)))
     assert expires > soon + timedelta(hours=SETTINGS.session_ttl_hours - 1)
+
+
+def _signed_in_ago(db, age: timedelta) -> None:
+    """The session is this old and has just been used."""
+    with db() as s:
+        current = auth.now()
+        s.execute(
+            update(UserSession).values(
+                created_at=current - age, expires_at=current + timedelta(hours=1)
+            )
+        )
+        s.commit()
+
+
+def _set_max_days(db, days: int) -> None:
+    with db() as s:
+        store_general_settings(s, GeneralSettings(session_max_days=days))
+        s.commit()
+
+
+def test_session_ends_at_its_maximum_age_even_if_used(client, user, db):
+    login(client)
+    _signed_in_ago(db, timedelta(days=7) - timedelta(minutes=1))
+    assert client.get("/api/auth/me").status_code == 200
+    _signed_in_ago(db, timedelta(days=7))
+    assert client.get("/api/auth/me").status_code == 401
+    with db() as s:
+        assert s.scalar(select(UserSession.id)) is None
+
+
+def test_session_is_not_extended_past_its_maximum_age(client, user, db):
+    login(client)
+    _signed_in_ago(db, timedelta(days=7) - timedelta(hours=2))
+    assert client.get("/api/auth/me").status_code == 200
+    with db() as s:
+        row = s.scalar(select(UserSession))
+    assert auth.as_utc(row.expires_at) == auth.as_utc(row.created_at) + timedelta(days=7)
+
+
+def test_changed_maximum_age_applies_to_existing_sessions(client, user, db):
+    login(client)
+    _signed_in_ago(db, timedelta(days=10))
+    _set_max_days(db, 30)
+    assert client.get("/api/auth/me").status_code == 200
+    _set_max_days(db, 3)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize("days", [[3, 30], [30]])  # shortened and raised again; only raised
+def test_raising_the_maximum_age_does_not_bring_sessions_back(client, user, db, days):
+    login(client)
+    old = client.cookies[auth.SESSION_COOKIE]
+    _signed_in_ago(db, timedelta(days=5 if len(days) == 2 else 8))
+    client.cookies.clear()
+    login(client)
+    for value in days:
+        body = {"session_max_days": value}
+        assert client.put("/api/settings/general", json=body).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200  # the new session
+    client.cookies.set(auth.SESSION_COOKIE, old)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_shortening_the_maximum_age_ends_the_own_session(client, user, db):
+    login(client)
+    _signed_in_ago(db, timedelta(days=5))
+    body = {"session_max_days": 3}
+    assert client.put("/api/settings/general", json=body).json()["session_max_days"] == 3
+    assert client.get("/api/auth/me").status_code == 401
+    assert len(audit_rows(db, "settings.update")) == 1
+
+
+def test_maximum_age_shorter_than_the_idle_timeout(user, db):
+    _set_max_days(db, 1)
+    settings = SETTINGS.model_copy(update={"session_ttl_hours": 48})
+    with db() as s:
+        auth.create_session(s, s.get(User, user.id), settings)
+        s.commit()
+        row = s.scalar(select(UserSession))
+    assert auth.as_utc(row.expires_at) == auth.as_utc(row.created_at) + timedelta(days=1)
 
 
 def test_disabling_user_ends_existing_sessions(client, user, db):

@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, available_timezones
 
-from pydantic import AfterValidator, BaseModel, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from certsilo.models import SystemSetting
@@ -37,6 +37,9 @@ class GeneralSettings(BaseModel):
     timezone: Annotated[str, AfterValidator(_known_timezone)] | None = None
 
     time_format: Literal["12h", "24h"] = "12h"
+
+    # Days after which a login ends, however much it is used. Also applies to existing logins.
+    session_max_days: int = Field(default=7, ge=1, le=30)
 
     @property
     def tzinfo(self) -> tzinfo:
