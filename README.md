@@ -163,6 +163,8 @@ Proton Pass 長期可用靠的是 PAT（加密存 DB），不是保留 session�
 
 未 mount 時 Web UI 會將 Proton Pass 標示為「未安裝」。
 
+Proton Pass 登入時連不上 Proton（逾時、DNS 失敗等）會自動重試，最多 2 次；PAT 無效等其他錯誤不重試。
+
 錯誤訊息顯示「see the container log」時（Proton Pass 登入失敗、Google Cloud 拒絕存取等），詳細原因在 `certsilo` container 的 log，連線認證已遮蔽。
 
 新增 provider：在 `backend/src/certsilo/secrets/providers/` 新增模組，繼承 `ExternalSecretBackend`、加上 `@register`，使用 SDK 時設定 `distribution`（PyPI 套件名，系統總覽會顯示版本），並在該資料夾的 `__init__.py` import。
