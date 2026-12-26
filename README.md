@@ -80,7 +80,7 @@ cd backend && CERTSILO_TEST_POSTGRES_URL=postgresql+psycopg://certsilo:<密碼>@
 - **兩步驟驗證**：選用，每個使用者在側邊欄「帳號」頁面（`/account`，也可變更密碼）為自己設定。使用 TOTP（PyOTP；6 位數、30 秒），支援一般驗證器 App。QR code 在瀏覽器內產生。啟用後會登出該帳號的其他 session，並顯示 10 組備用碼，每組只能用一次。
   - 金鑰以 `CERTSILO_ENCRYPTION_KEY` 加密存在 DB；備用碼只存 SHA-256。每個驗證碼只接受一次，容許前後 30 秒的時間誤差，伺服器時間必須正確。
   - 停用或重新產生備用碼，需再次輸入密碼與驗證碼（或備用碼）。
-  - 手機與備用碼都遺失時，由管理員執行 `certsilo user disable-2fa <username>`，會同時登出該帳號的全部 session。
+  - 手機與備用碼都遺失時，由管理員執行 `certsilo user disable-2fa <username>`，會同時登出該帳號的全部 session。只設定到一半、尚未啟用的帳號，則只清除未完成的設定，不會登出。
   - 密碼正確但驗證碼錯誤 5 次，該帳號 15 分鐘內不能再用驗證碼或備用碼登入，不分 IP；期間內登入成功不會重置次數。
   - 不是本人輸錯卻達到上限，表示密碼已外洩：由管理員執行 `certsilo user set-password <username>` 更換密碼，不必停用兩步驟驗證。先前的錯誤紀錄滿 15 分鐘後即可登入。
   - 啟用、停用、重新產生備用碼，以及新增、刪除 Passkey 時輸錯密碼或驗證碼，次數合併計算，同一帳號 15 分鐘內限 5 次，不分 IP。
