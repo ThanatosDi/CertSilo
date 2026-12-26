@@ -85,6 +85,8 @@ git push origin v1.2.3
 | `v1.2.3` | `1.2.3`、`1.2`、`latest` |
 | `v1.2.3-rc.1` | 只有 `1.2.3-rc.1` |
 
+package 第一次發布時是私有的，下載前要 `docker login ghcr.io`。要公開的話，在 GitHub 的 package 設定頁修改。
+
 PR 修改 `Dockerfile`、`compose.yml`、相依套件等檔案時，也會 build 並測試，但不發布。測試腳本可在本機執行（8080 埠不能被佔用）：
 
 ```bash

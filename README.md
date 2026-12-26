@@ -37,7 +37,7 @@ chmod 600 .env
 | `CERTSILO_ENCRYPTION_KEY` | 必填，至少 16 字元。**設定後不能更換**，遺失就無法解開已儲存的認證 |
 | `POSTGRES_PASSWORD` | 必填，資料庫密碼 |
 | `REDIS_PASSWORD` | 必填，Redis 密碼 |
-| `CERTSILO_IMAGE` | 選填，指定 image，例如固定版本 `ghcr.io/thanatosdi/certsilo:1.0.0` |
+| `CERTSILO_IMAGE` | 正式環境建議固定版本，例如 `ghcr.io/thanatosdi/certsilo:1.0.0`。啟動時會自動升級資料庫，更換版本前請先備份 |
 | `CERTSILO_PUBLIC_URL` | 使用者開啟 Web UI 的網址，例如 `https://certsilo.example.com`。使用 Passkey 時必填 |
 
 值含有 `$`、`#`、空格或引號時，用單引號包住。其他選項見 `.env.example`。

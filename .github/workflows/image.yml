@@ -77,6 +77,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # The test job only covers amd64. Check that the compiled dependencies load.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: certsilo:arm64
+          cache-from: type=gha
+      - run: >-
+          docker run --rm --platform linux/arm64 -e CERTSILO_ENCRYPTION_KEY=not-a-real-key-0
+          certsilo:arm64 sh -c 'lego --version && python -c "import certsilo.main,
+          certsilo.worker.tasks, bitwarden_sdk, onepassword, google.cloud.secretmanager"'
+      # Reuses the layers built above and in the test job.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .

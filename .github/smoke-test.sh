@@ -5,9 +5,12 @@ set -euo pipefail
 
 : "${CERTSILO_IMAGE:?}"
 # Special characters on purpose: they must survive compose.yml, the Redis configuration and the URLs.
-export CERTSILO_ENCRYPTION_KEY='smoke k@y"with\special $chars #1'
-export POSTGRES_PASSWORD='smoke-p@s"s\w/o:d %40#?$x'
-export REDIS_PASSWORD='smoke-r@d"i\s/o:d %40#?$x'
+special='a@b"c\d/e:f %40#?$x'
+# Looked for in the output below. Has no special characters, so it is also found in an encoded URL.
+marker=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+export CERTSILO_ENCRYPTION_KEY="$marker-1 $special"
+export POSTGRES_PASSWORD="$marker-2 $special"
+export REDIS_PASSWORD="$marker-3 $special"
 
 work=$(mktemp -d)
 printf 'services: {db: {volumes: !override [pg:/var/lib/postgresql/data]}}\nvolumes: {pg: }\n' \
@@ -27,7 +30,7 @@ trap finish EXIT
 curl -fsS http://127.0.0.1:8080/api/health
 curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="app">'
 
-echo "smoke test password" |
+echo "user-$marker" |
   "${compose[@]}" exec -T certsilo certsilo user create smoke --password-stdin
 "${compose[@]}" exec -T certsilo lego --version
 
@@ -49,7 +52,7 @@ done
   "${compose[@]}" ps -q | xargs docker inspect
   "${compose[@]}" logs
 } >"$work/output"
-if grep -qE 'smoke (k@y)|smoke-[pr]@' "$work/output"; then
+if grep -qF "$marker" "$work/output"; then
   echo "a secret is visible in the configuration or the logs" >&2
   exit 1
 fi
