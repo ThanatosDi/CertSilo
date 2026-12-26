@@ -91,6 +91,24 @@ def test_disable_2fa(db, monkeypatch):
         assert s.scalars(select(AuditLog.action)).all()[-1] == "user.disable_2fa"
 
 
+def test_disable_2fa_deletes_an_unfinished_setup(db, monkeypatch, capsys):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with db() as s:
+        user = s.scalar(select(User))
+        user.totp_secret_ciphertext = "x"
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "disable-2fa", "bob")
+    assert "its unfinished setup was deleted" in capsys.readouterr().out
+    with db() as s:
+        assert s.scalar(select(User)).totp_secret_ciphertext is None
+        assert s.scalar(select(UserSession.id)) is not None  # signing in did not change
+        row = s.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()[-1]
+        assert (row.action, row.detail["was_enabled"]) == ("user.disable_2fa", False)
+    with pytest.raises(SystemExit, match="does not use"):
+        run(monkeypatch, "user", "disable-2fa", "bob")
+
+
 def test_delete_passkeys(db, monkeypatch, capsys):
     run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
     with pytest.raises(SystemExit, match="has no passkeys"):

@@ -79,21 +79,31 @@ def cmd_set_password(args: argparse.Namespace) -> None:
 def cmd_disable_2fa(args: argparse.Namespace) -> None:
     with SessionLocal() as session:
         user = _get_user(session, args.username)
-        if not user.two_factor_enabled:
+        # Until the commit: the user may be enabling it right now.
+        session.refresh(user, with_for_update=True)
+        enabled = user.two_factor_enabled
+        if not enabled and user.totp_secret_ciphertext is None:
             raise SystemExit(f"error: {user.username!r} does not use two-factor authentication")
         two_factor.disable(session, user)
-        auth.revoke_user_sessions(session, user)
+        if enabled:
+            auth.revoke_user_sessions(session, user)
         Auditor(session=session, actor_name=CLI).record(
             "user.disable_2fa",
             target_type="user",
             target_id=user.id,
-            detail={"username": user.username},
+            detail={"username": user.username, "was_enabled": enabled},
         )
         session.commit()
-        print(
-            f"two-factor authentication disabled for {user.username!r}; "
-            "all of its sessions were signed out"
-        )
+        if enabled:
+            print(
+                f"two-factor authentication disabled for {user.username!r}; "
+                "all of its sessions were signed out"
+            )
+        else:
+            print(
+                f"two-factor authentication was not enabled for {user.username!r}; "
+                "its unfinished setup was deleted"
+            )
 
 
 def cmd_delete_passkeys(args: argparse.Namespace) -> None:
