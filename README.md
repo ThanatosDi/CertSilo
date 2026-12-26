@@ -66,7 +66,12 @@ cd backend && CERTSILO_STATIC_DIR=../frontend/dist uv run uvicorn certsilo.main:
 # 測試 / lint
 cd backend && uv run pytest && uv run ruff check .
 cd frontend && pnpm build
+
+# 含 PostgreSQL 的測試（鎖、並行請求、migration）：建立臨時資料庫，測完刪除，不影響既有資料庫
+cd backend && CERTSILO_TEST_POSTGRES_URL=postgresql+psycopg://certsilo:<密碼>@127.0.0.1:5432/postgres uv run pytest
 ```
+
+未設定 `CERTSILO_TEST_POSTGRES_URL` 時略過 PostgreSQL 的測試。每個 PR 會自動執行以上全部檢查（`.github/workflows/tests.yml`）。
 
 ## 登入與 Audit log
 

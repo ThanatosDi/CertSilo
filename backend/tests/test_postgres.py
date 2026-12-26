@@ -1,0 +1,257 @@
+"""What SQLite cannot show: row locks, advisory locks and the migrations on PostgreSQL.
+
+Skipped unless CERTSILO_TEST_POSTGRES_URL is set. Its user must be allowed to create databases:
+the tests create new databases and drop them afterwards; existing ones are not touched.
+"""
+
+import os
+import uuid
+from collections import Counter
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Barrier
+
+import pyotp
+import pytest
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from argon2 import PasswordHasher
+from authenticator import Authenticator
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, func, inspect, make_url, select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from certsilo import auth
+from certsilo.config import Settings, get_settings
+from certsilo.crypto import Cipher, KdfParams, get_cipher
+from certsilo.db import get_session
+from certsilo.main import app
+from certsilo.migrate import MIGRATIONS_DIR, upgrade_db
+from certsilo.models import AuditLog, Base, RecoveryCode
+from certsilo.worker.lock import issuance_lock
+
+SERVER_URL = os.environ.get("CERTSILO_TEST_POSTGRES_URL")
+pytestmark = pytest.mark.skipif(not SERVER_URL, reason="CERTSILO_TEST_POSTGRES_URL is not set")
+
+PASSWORD = "correct horse battery"
+ORIGIN = "https://certsilo.example.com"
+PARALLEL = 12
+
+
+@contextmanager
+def new_database() -> Iterator[str]:
+    name = f"certsilo_test_{uuid.uuid4().hex}"
+    server = create_engine(SERVER_URL, isolation_level="AUTOCOMMIT")
+    try:
+        with server.connect() as conn:
+            conn.execute(text(f"CREATE DATABASE {name}"))
+        try:
+            yield make_url(SERVER_URL).set(database=name).render_as_string(hide_password=False)
+        finally:
+            with server.connect() as conn:
+                conn.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
+    finally:
+        server.dispose()
+
+
+@pytest.fixture
+def empty_url() -> Iterator[str]:
+    with new_database() as url:
+        yield url
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with new_database() as url:
+        upgrade_db(url)
+        engine = create_engine(url, pool_size=2 * PARALLEL)
+        yield engine
+        engine.dispose()
+
+
+def at_once[T](call: Callable[[], T], times: int = PARALLEL) -> list[T]:
+    """Call it in this many threads, started together."""
+    barrier = Barrier(times)
+
+    def run(_):
+        barrier.wait(timeout=30)
+        return call()
+
+    with ThreadPoolExecutor(times) as pool:
+        return list(pool.map(run, range(times)))
+
+
+# --- migrations ------------------------------------------------------------------
+
+
+def test_migrations_match_the_models_in_both_directions(empty_url, monkeypatch):
+    monkeypatch.setenv("CERTSILO_DATABASE_URL", empty_url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    engine = create_engine(empty_url)
+    try:
+        for _ in range(2):  # the second time after a downgrade
+            command.upgrade(cfg, "head")
+            with engine.connect() as conn:
+                context = MigrationContext.configure(conn, opts={"compare_server_default": True})
+                assert compare_metadata(context, Base.metadata) == []
+            command.downgrade(cfg, "base")
+            schema = inspect(engine)
+            assert schema.get_table_names() == ["alembic_version"]
+            assert schema.get_enums() == []
+    finally:
+        engine.dispose()
+
+
+def test_simultaneous_upgrades_wait_for_each_other(empty_url):
+    at_once(lambda: upgrade_db(empty_url), times=4)  # raises if one of them fails
+    engine = create_engine(empty_url)
+    try:
+        assert set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+
+# --- issuance lock ---------------------------------------------------------------
+
+
+def test_one_issuance_per_certificate(engine):
+    certificate, other = uuid.uuid4(), uuid.uuid4()
+    with issuance_lock(engine, certificate) as first:
+        with (
+            issuance_lock(engine, certificate) as second,
+            issuance_lock(engine, other) as unrelated,
+        ):
+            assert (first, second, unrelated) == (True, False, True)
+        # The refused attempt did not release it.
+        with issuance_lock(engine, certificate) as third:
+            assert third is False
+    with issuance_lock(engine, certificate) as after:
+        assert after is True
+
+
+# --- simultaneous requests ---------------------------------------------------------
+
+
+@pytest.fixture
+def settings() -> Settings:
+    """High limits, so that only the tests about them reach them."""
+    return Settings(
+        encryption_key="x" * 16,
+        cookie_secure=False,
+        public_url=ORIGIN,
+        login_max_failures=1000,
+        login_max_failures_per_ip=1000,
+    )
+
+
+@pytest.fixture
+def db(engine, settings, monkeypatch) -> Iterator[sessionmaker[Session]]:
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def _session():
+        with factory() as s:
+            yield s
+
+    cipher = Cipher.from_passphrase(
+        "x" * 16, KdfParams(salt=b"s" * 16, time_cost=1, memory_cost=8, parallelism=1)
+    )
+    monkeypatch.setattr(auth, "_hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
+    auth._dummy_hash.cache_clear()
+    app.dependency_overrides[get_session] = _session
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_cipher] = lambda: cipher
+    yield factory
+    app.dependency_overrides.clear()
+    with factory() as s:
+        for table in reversed(Base.metadata.sorted_tables):
+            s.execute(table.delete())
+        s.commit()
+
+
+@pytest.fixture
+def client(db) -> TestClient:
+    """Logged in."""
+    with db() as s:
+        auth.create_user(s, "admin", PASSWORD)
+        s.commit()
+    client = TestClient(app)
+    r = client.post("/api/auth/login", json={"username": "admin", "password": PASSWORD})
+    assert r.status_code == 200
+    return client
+
+
+def post_at_once(path: str, body: dict, cookies: dict | None = None) -> Counter[int]:
+    """The status codes of simultaneous requests, each from its own client."""
+    return Counter(
+        at_once(lambda: TestClient(app, cookies=cookies).post(path, json=body).status_code)
+    )
+
+
+def set_up_2fa(client: TestClient) -> pyotp.TOTP:
+    r = client.post("/api/auth/two-factor/setup", json={"current_password": PASSWORD})
+    assert r.status_code == 200
+    return pyotp.TOTP(r.json()["secret"])
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fixed time for codes, so that none expires during a test."""
+
+    class Clock:
+        now = 1_800_000_000
+
+        def time(self):
+            return self.now
+
+    clock = Clock()
+    monkeypatch.setattr("pyotp.totp.time", clock)
+    return clock
+
+
+def test_two_factor_is_enabled_once(client, db, clock):
+    totp = set_up_2fa(client)
+    codes = post_at_once(
+        "/api/auth/two-factor/enable", {"code": totp.at(clock.now)}, dict(client.cookies)
+    )
+    assert codes == {200: 1, 409: PARALLEL - 1}
+    with db() as s:
+        assert s.scalar(select(func.count()).select_from(RecoveryCode)) == 10
+
+
+@pytest.mark.parametrize("kind", ["totp", "recovery_code"])
+def test_a_code_signs_in_once(client, clock, kind):
+    totp = set_up_2fa(client)
+    r = client.post("/api/auth/two-factor/enable", json={"code": totp.at(clock.now)})
+    clock.now += 30
+    code = totp.at(clock.now) if kind == "totp" else r.json()["recovery_codes"][0]
+    body = {"username": "admin", "password": PASSWORD, "code": code}
+    assert post_at_once("/api/auth/login", body) == {200: 1, 401: PARALLEL - 1}
+
+
+def test_simultaneous_wrong_codes_do_not_pass_the_limit(client, db, clock, settings):
+    totp = set_up_2fa(client)
+    client.post("/api/auth/two-factor/enable", json={"code": totp.at(clock.now)})
+    settings.login_max_failures = 3
+    body = {"username": "admin", "password": PASSWORD, "code": "wrong"}
+    assert post_at_once("/api/auth/login", body) == {401: 3, 429: PARALLEL - 3}
+    with db() as s:
+        reasons = s.scalars(select(AuditLog.detail).where(AuditLog.success.is_(False)))
+        assert Counter(d["reason"] for d in reasons)[auth.WRONG_CODE] == 3
+
+
+def test_a_passkey_response_signs_in_once(client):
+    passkeys = "/api/auth/passkeys"
+    device = Authenticator(ORIGIN)
+    r = client.post(f"{passkeys}/options", json={"current_password": PASSWORD})
+    r = client.post(passkeys, json={"name": "Laptop", "credential": device.create(r.json())})
+    assert r.status_code == 201
+
+    browser = TestClient(app)
+    options = browser.post(f"{passkeys}/login/options").json()
+    body = {"credential": device.get(options)}
+    codes = post_at_once(f"{passkeys}/login", body, dict(browser.cookies))
+    assert codes == {200: 1, 401: PARALLEL - 1}

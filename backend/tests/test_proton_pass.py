@@ -137,8 +137,9 @@ def flaky(fake_cli, monkeypatch):
         clock[0] += seconds
 
     monkeypatch.setattr(proton_pass.subprocess, "run", _run)
-    monkeypatch.setattr(proton_pass.time, "sleep", _sleep)
-    monkeypatch.setattr(proton_pass.time, "monotonic", lambda: clock[0])
+    # Only for this module: subprocess sleeps too while it waits for a process.
+    fake_time = SimpleNamespace(sleep=_sleep, monotonic=lambda: clock[0])
+    monkeypatch.setattr(proton_pass, "time", fake_time)
     return SimpleNamespace(
         errors=errors, sleeps=sleeps, clock=clock, log=fake_cli.log, home=fake_cli.home
     )
