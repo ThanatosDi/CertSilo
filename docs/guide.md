@@ -1,0 +1,203 @@
+# 使用與管理說明
+
+部署步驟見 [README](../README.md)。
+
+- [帳號與登入](#帳號與登入)
+- [憑證](#憑證)
+- [DNS Provider 與 Secret Manager](#dns-provider-與-secret-manager)
+- [通知](#通知)
+- [一般設定](#一般設定)
+- [Audit log](#audit-log)
+- [密碼與加密金鑰](#密碼與加密金鑰)
+- [資料庫與 container](#資料庫與-container)
+
+## 帳號與登入
+
+### 管理帳號
+
+帳號只能用 CLI 管理，目前所有帳號權限相同。密碼至少 12 字元，從提示輸入。
+
+```bash
+docker compose exec certsilo certsilo user <指令> <帳號>
+```
+
+| 指令 | 用途 |
+|---|---|
+| `create` | 建立帳號 |
+| `set-password` | 重設密碼，並登出該帳號的全部 session |
+| `disable-2fa` | 關閉兩步驟驗證，並登出全部 session。只設定到一半的帳號，只清除未完成的設定，不會登出 |
+| `delete-passkeys` | 刪除全部 Passkey，並登出全部 session |
+| `disable` / `enable` | 停用（並登出）/ 重新啟用帳號 |
+| `list` | 列出帳號，不需要 `<帳號>` |
+
+### 遇到問題時
+
+| 情況 | 處理方式 |
+|---|---|
+| 忘記密碼 | `set-password` |
+| 手機與備用碼都遺失 | `disable-2fa` |
+| 裝有 Passkey 的裝置遺失 | 本人在「帳號」頁面刪除該 Passkey，其他裝置上的登入會一起登出 |
+| 懷疑帳號遭他人使用 | `set-password`，再執行 `delete-passkeys`；變更密碼不會移除 Passkey |
+| 不是本人輸錯，驗證碼卻達到錯誤上限 | 表示密碼已外洩，執行 `set-password`。不必關閉兩步驟驗證 |
+
+### 登入期限
+
+- 閒置 12 小時後登出（`CERTSILO_SESSION_TTL_HOURS`），使用時自動延長。
+- 登入滿 7 天後一律登出。天數在「系統設定 → 一般」設定（1–30），修改後也套用到已登入的 session。
+- 變更密碼會登出該帳號的其他 session。
+
+### 兩步驟驗證
+
+選用，每個使用者在「帳號」頁面自行設定，支援一般驗證器 App。
+
+- 啟用後會登出其他 session，並顯示 10 組備用碼，每組只能用一次。
+- 每個驗證碼只接受一次，容許前後 30 秒的誤差，所以伺服器時間必須正確。
+- 停用或重新產生備用碼，要再次輸入密碼與驗證碼（或備用碼）。
+
+### Passkey
+
+選用，每個使用者在「帳號」頁面新增。登入時不必輸入帳號、密碼與驗證碼；密碼登入仍可使用。
+
+- 必須設定 `CERTSILO_PUBLIC_URL`，並使用 HTTPS 與網域名稱。只有 `localhost` 可用 HTTP，IP 位址不能使用。
+- Passkey 綁定網域名稱：更換網域後，所有使用者都要重新新增。從其他網址開啟時，登入頁不顯示 Passkey 按鈕。
+- 新增與刪除都要輸入目前密碼；已啟用兩步驟驗證時還要輸入驗證碼。
+
+### 錯誤次數限制
+
+以下都以 15 分鐘計算，達到上限後暫時拒絕：
+
+| 行為 | 上限 |
+|---|---|
+| 登入失敗 | 同一 IP 對同一帳號 5 次；同一 IP 累計 20 次 |
+| 密碼正確但驗證碼錯誤 | 同一帳號 5 次，不分 IP |
+| 變更密碼時輸錯目前密碼 | 同一 IP 對同一帳號 5 次 |
+| 變更兩步驟驗證或 Passkey 時輸錯密碼或驗證碼 | 同一帳號合計 5 次，不分 IP |
+
+被拒絕的嘗試不計入次數，登入成功也不會重置次數。可用 `CERTSILO_LOGIN_MAX_FAILURES`、`CERTSILO_LOGIN_MAX_FAILURES_PER_IP`、`CERTSILO_LOGIN_FAILURE_WINDOW_MINUTES` 調整。
+
+## 憑證
+
+### 簽發與續期
+
+- 每天 03:00（UTC）掃描，到期前 30 天內的憑證自動續期。用 `CERTSILO_RENEW_SCAN_HOUR`、`CERTSILO_RENEW_BEFORE_DAYS` 調整。
+- 簽發失敗的憑證，每日掃描時會重試。
+- 預設同時處理 2 張（`CERTSILO_WORKER_CONCURRENCY`）。同一張憑證同時只會有一個簽發工作。
+
+### 測試簽發
+
+用 Let's Encrypt 測試環境跑完整流程，產生的憑證直接丟棄，不影響現有憑證。
+
+- 不論憑證使用哪個 CA，都用 Let's Encrypt 測試環境，所以只驗證網域與 DNS 認證，不驗證該 CA 的帳號。
+- 以「建立並測試簽發」建立的憑證狀態為「未簽發」，不會自動簽發，要手動按「正式簽發」。
+
+### 編輯
+
+可改網域、金鑰類型、ACME 帳號與 DNS Provider，名稱不能改。簽發或測試簽發進行中不能編輯。
+
+- **網域、金鑰類型、ACME 帳號**：儲存後立即重新簽發（「未簽發」的憑證除外），會計入 CA 的簽發次數限制。成功前保留現有憑證；舊憑證不會撤銷。
+- **DNS Provider**：不重新簽發，下次簽發或續期時才使用。
+- 檔案位於 `/data/lego/<ACME 帳號 ID>/certificates/`，所以改 ACME 帳號會改變路徑。簽發成功後，舊路徑的檔案會刪除；在那之前無法刪除原本的 ACME 帳號。
+
+### 撤銷與刪除
+
+| | 撤銷 | 刪除 |
+|---|---|---|
+| 向 CA 撤銷 | 是 | 否，已部署的副本在到期前仍有效 |
+| 刪除憑證與私鑰檔案 | 是 | 是 |
+| 自動續期 | 停止 | 停止 |
+| 之後 | 可按「重新簽發」 | 無法復原，也無法再撤銷 |
+
+- 簽發進行中不能撤銷或刪除。
+- 只能撤銷目前保存的那一張；續期或重新簽發前的舊憑證無法從這裡撤銷。
+- CA 拒絕或無法連線時，撤銷不會做任何變更。
+
+## DNS Provider 與 Secret Manager
+
+新增 DNS Provider 時，選擇認證存放的位置：
+
+| 位置 | DNS Provider 填寫的內容 | Secret Manager 的連線認證 |
+|---|---|---|
+| CertSilo 資料庫（預設） | 認證本身，加密儲存 | 不需要 |
+| Proton Pass | `pass://vault/item/field` | Personal access token（PAT） |
+| 1Password | `op://vault/item/field` | Service account token |
+| Bitwarden Secrets Manager | Secret UUID | Machine account access token |
+| Google Cloud Secret Manager | `projects/p/secrets/s/versions/v` | Service account JSON |
+
+- 外部 Secret Manager 先在「系統設定 → Secret Managers」新增，連線認證加密儲存。CertSilo 只會讀取，請只給讀取權限。
+- 儲存 DNS Provider 時會讀取一次新增或變更的項目，確認可用。
+- 不支援 `exec`、`manual` 與 `*_FILE` 變數。
+- 認證存在資料庫時，變更 endpoint、region 等會影響連線目標的欄位，需重新輸入其他認證。
+- 刪除 DNS Provider 後，使用它的憑證會保留但無法續期。編輯憑證改選其他 DNS Provider 即可恢復。
+
+錯誤訊息顯示「see the container log」時，詳細原因在 `docker compose logs certsilo`，其中的認證已遮蔽。
+
+### 啟用 Proton Pass
+
+image 不含 `pass-cli`，要自行下載並 mount：
+
+1. 從 [versions.json](https://proton.me/download/pass-cli/versions.json) 下載符合 container 架構的 **Linux** 版（`x86_64` 或 `aarch64`），核對 sha256，再 `chmod +x`。
+2. 在 `compose.yml` 的 `certsilo` 取消註解 volume，例如 `/opt/pass-cli/pass-cli:/usr/local/bin/pass-cli:ro`。
+3. container 內的路徑不同時，在 `.env` 設定 `CERTSILO_PROTON_PASS_BIN`（絕對路徑）。
+
+未 mount 時，Web UI 會顯示「未安裝」。
+
+- PAT 最長 1 年到期（`pass-cli pat create --expiration`）。更新後會產生新的 token，要到「系統設定 → Secret Managers → 編輯」換上。
+- 連不上 Proton 時，登入會自動重試最多 2 次；PAT 無效等其他錯誤不重試。
+
+## 通知
+
+在「系統設定 → 通知」新增管道，每個管道填一個 [Apprise URL](https://github.com/caronc/apprise/wiki)。
+
+- **事件**：簽發或續期失敗、簽發或續期成功。測試簽發不會通知。持續失敗時每天通知一次。
+- **內容**：憑證名稱、網域、到期日，失敗時加上錯誤原因。
+- **發送失敗**：最多重試 3 次，結果顯示在「最近發送」，不影響簽發。
+- **重複通知**：服務已收到但回應逾時，或一個 URL 有多個收件目標而部分失敗時，重試會重複發送。把目標分成不同管道可避免後者。
+- **漏發**：簽發完成後、通知排入前 worker 若中斷，該次通知不會補發。
+- **限制**：不能引用伺服器上的檔案（例如 `?template=/path`），不支援 `syslog://`。
+- URL 加密儲存，儲存後不再顯示。允許使用內網位址，所以登入的使用者可讓伺服器對內網發出請求。
+
+## 一般設定
+
+「系統設定 → 一般」套用到所有使用者。
+
+- **語言**：繁體中文或英文，用於介面與通知。伺服器與 lego 的錯誤訊息維持英文。登入頁使用該瀏覽器上次的語言。
+- **時區**：未設定時跟隨瀏覽器，通知中的日期則用 UTC。每日掃描時間固定為 UTC。
+- **時間格式**：12 小時制（預設）或 24 小時制。
+- **登入天數**：見[登入期限](#登入期限)。
+
+## Audit log
+
+「系統設定 → Audit log」記錄登入、帳號安全設定、各項資料的變更、簽發與續期結果，以及 CLI 的帳號操作。不記錄任何密碼或金鑰。
+
+紀錄保留 180 天，用 `CERTSILO_AUDIT_RETENTION_DAYS` 調整，`0` 為永久保留。
+
+## 密碼與加密金鑰
+
+`compose.yml` 把 `.env` 的 `CERTSILO_ENCRYPTION_KEY`、`POSTGRES_PASSWORD`、`REDIS_PASSWORD` 以檔案放進 container 的 `/run/secrets`，不會出現在 `docker inspect`。`.env` 仍是明文，能使用 Docker 的人也能進入 container 讀取這些檔案。
+
+這三個值的開頭與結尾不能是空白。
+
+- **更換 `REDIS_PASSWORD`**：修改 `.env`，再執行 `docker compose up -d --force-recreate`。只執行 `up -d` 會繼續使用舊值。
+- **更換 `POSTGRES_PASSWORD`**：
+  1. 執行 `docker compose exec db psql -U certsilo -c '\password'`，修改資料庫內的密碼。
+  2. 修改 `.env`，再執行 `docker compose up -d --force-recreate`。只改 `.env` 會連不上資料庫。
+- **`CERTSILO_ENCRYPTION_KEY`**：不能更換。與資料庫不符時，CertSilo 會拒絕啟動。
+
+### 從舊版 `compose.yml` 升級
+
+適用於以環境變數傳遞密碼、Redis 沒有密碼的舊版：
+
+1. 備份資料庫與 `.env`。
+2. 在 `.env` 加上 `REDIS_PASSWORD`，其他值不要改。
+3. 換成新的 `compose.yml` 與新版 image，再執行 `docker compose up -d`。舊版 image 不會讀取 `/run/secrets`。
+
+### 不使用 Compose
+
+`certsilo` 可讀取 `/run/secrets/certsilo_<設定名稱>`，例如 `certsilo_encryption_key`、`certsilo_database_password`、`certsilo_redis_password`。後兩者會填入 `CERTSILO_DATABASE_URL` 與 `CERTSILO_REDIS_URL`。同名的環境變數優先，即使是空字串。
+
+## 資料庫與 container
+
+- 共三個 container：`db`、`redis`、`certsilo`。不要 scale `certsilo`，否則會重複排入續期。
+- 資料庫 migration 在啟動時自動執行。
+- PostgreSQL 資料存在主機的 `./data/postgres`，可用 `CERTSILO_PG_DATA_DIR` 改位置。`docker compose down -v` 不會刪除它，但會刪除存放憑證的 `lego-data`。
+- 直接複製 `./data/postgres` 備份時，要先停止 `db`。
