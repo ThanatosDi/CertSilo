@@ -20,6 +20,7 @@ from certsilo.config import Settings, get_settings
 from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
 from certsilo.general_settings import GeneralSettings, store_general_settings
+from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.main import app
 from certsilo.models import AuditLog, Base, UsedPasskeyChallenge, User, UserSession
 
@@ -399,7 +400,9 @@ def test_change_password_enforces_min_length(client, user):
 # --- audit log -----------------------------------------------------------------------
 
 
-def test_mutations_are_audited_without_secrets(client, user, db):
+def test_mutations_are_audited_without_secrets(client, user, db, monkeypatch):
+    cloudflare = LegoProvider("cloudflare", "Cloudflare", (EnvVar("CF_DNS_API_TOKEN", ""),))
+    monkeypatch.setattr("certsilo.lego.providers.list_providers", lambda _bin: (cloudflare,))
     login(client)
     r = client.post(
         "/api/acme-accounts",
