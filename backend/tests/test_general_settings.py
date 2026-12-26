@@ -60,6 +60,21 @@ def test_defaults_and_update(ctx):
     assert logs[1].detail == {"timezone": "Asia/Calcutta"}
 
 
+def test_fields_left_out_are_not_changed(ctx):
+    stored = {
+        "language": "en",
+        "timezone": "Asia/Taipei",
+        "time_format": "24h",
+        "session_max_days": 30,
+    }
+    ctx.client.put(API, json=stored)
+    expected = {**stored, "language": "zh-TW"}
+    assert ctx.client.put(API, json={"language": "zh-TW"}).json() == expected
+    assert ctx.client.get(API).json() == expected
+    assert ctx.client.put(API, json={}).json() == expected
+    assert ctx.client.put(API, json={"timezone": None}).json() == {**expected, "timezone": None}
+
+
 @pytest.mark.parametrize(
     "value",
     [

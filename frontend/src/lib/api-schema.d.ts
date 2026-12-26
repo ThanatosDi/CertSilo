@@ -674,7 +674,10 @@ export interface paths {
         };
         /** Get General Settings */
         get: operations["get_general_settings_api_settings_general_get"];
-        /** Update General Settings */
+        /**
+         * Update General Settings
+         * @description Fields left out are not changed: a page loaded before an upgrade does not know new ones.
+         */
         put: operations["update_general_settings_api_settings_general_put"];
         post?: never;
         delete?: never;

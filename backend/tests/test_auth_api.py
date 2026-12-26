@@ -304,6 +304,30 @@ def test_changed_maximum_age_applies_to_existing_sessions(client, user, db):
     assert client.get("/api/auth/me").status_code == 401
 
 
+@pytest.mark.parametrize("days", [[3, 30], [30]])  # shortened and raised again; only raised
+def test_raising_the_maximum_age_does_not_bring_sessions_back(client, user, db, days):
+    login(client)
+    old = client.cookies[auth.SESSION_COOKIE]
+    _signed_in_ago(db, timedelta(days=5 if len(days) == 2 else 8))
+    client.cookies.clear()
+    login(client)
+    for value in days:
+        body = {"session_max_days": value}
+        assert client.put("/api/settings/general", json=body).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200  # the new session
+    client.cookies.set(auth.SESSION_COOKIE, old)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_shortening_the_maximum_age_ends_the_own_session(client, user, db):
+    login(client)
+    _signed_in_ago(db, timedelta(days=5))
+    body = {"session_max_days": 3}
+    assert client.put("/api/settings/general", json=body).json()["session_max_days"] == 3
+    assert client.get("/api/auth/me").status_code == 401
+    assert len(audit_rows(db, "settings.update")) == 1
+
+
 def test_maximum_age_shorter_than_the_idle_timeout(user, db):
     _set_max_days(db, 1)
     settings = SETTINGS.model_copy(update={"session_ttl_hours": 48})

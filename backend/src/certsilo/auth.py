@@ -179,6 +179,14 @@ def resolve_session(session: Session, token: str | None, settings: Settings) -> 
     return row
 
 
+def delete_sessions_older_than(session: Session, days: int) -> None:
+    session.execute(
+        delete(UserSession).where(UserSession.created_at <= now() - timedelta(days=days)),
+        # Not compared in Python: SQLite returned naive datetimes for the loaded rows.
+        execution_options={"synchronize_session": False},
+    )
+
+
 def revoke_session(session: Session, token: str | None) -> None:
     if token:
         session.execute(delete(UserSession).where(UserSession.token_hash == _token_hash(token)))
