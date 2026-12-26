@@ -63,7 +63,7 @@ def ctx(monkeypatch, tmp_path):
                 lego_bin="lego", lego_path=tmp_path, lego_timeout_seconds=600
             ),
             get_cipher: lambda: SimpleNamespace(encrypt=lambda value, _context: f"enc({value})"),
-            require_user: lambda: SimpleNamespace(),
+            require_user: lambda: SimpleNamespace(role="admin"),
             get_auditor: lambda: Auditor(session=session, actor_name=CLI),
         }
     )

@@ -78,7 +78,7 @@ def ctx(monkeypatch):
         {
             get_session: lambda: session,
             get_cipher: lambda: cipher,
-            require_user: lambda: SimpleNamespace(),
+            require_user: lambda: SimpleNamespace(role="admin"),
             get_auditor: lambda: Auditor(session=session, actor_name=CLI),
         }
     )

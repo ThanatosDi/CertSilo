@@ -126,3 +126,29 @@ def test_delete_passkeys(db, monkeypatch, capsys):
         assert s.scalar(select(UserSession.id)) is None
         row = s.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()[-1]
         assert (row.action, row.detail["count"]) == ("user.delete_passkeys", 1)
+
+
+def test_roles(db, monkeypatch, capsys):
+    def role() -> str:
+        with db() as s:
+            return s.scalar(select(User.role).where(User.username == "bob"))
+
+    create = ("user", "create", "bob", "--password-stdin")
+    run(monkeypatch, *create, "--role", "viewer", stdin="long enough pass\n")
+    assert role() == "viewer"
+    run(monkeypatch, "user", "set-role", "bob", "operator")
+    assert role() == "operator"
+    with pytest.raises(SystemExit):
+        run(monkeypatch, "user", "set-role", "bob", "root")
+    with db() as s:
+        row = s.scalar(select(AuditLog).where(AuditLog.action == "user.set_role"))
+        assert row.detail == {"username": "bob", "role": "operator", "previous": "viewer"}
+    capsys.readouterr()
+    run(monkeypatch, "user", "list")
+    assert "bob\toperator\tactive" in capsys.readouterr().out
+
+
+def test_first_user_is_an_administrator_by_default(db, monkeypatch):
+    run(monkeypatch, "user", "create", "admin", "--password-stdin", stdin="long enough pass\n")
+    with db() as s:
+        assert s.scalar(select(User.role)) == "admin"

@@ -22,7 +22,7 @@ from certsilo.db import get_session
 from certsilo.general_settings import GeneralSettings, store_general_settings
 from certsilo.lego.providers import EnvVar, LegoProvider
 from certsilo.main import app
-from certsilo.models import AuditLog, Base, UsedPasskeyChallenge, User, UserSession
+from certsilo.models import AuditLog, Base, Role, UsedPasskeyChallenge, User, UserSession
 
 PASSWORD = "correct horse battery"
 SETTINGS = Settings(encryption_key="x" * 16, cookie_secure=False, login_max_failures=3)
@@ -72,7 +72,7 @@ def client(db, monkeypatch) -> Iterator[TestClient]:
 @pytest.fixture
 def user(db) -> User:
     with db() as s:
-        u = auth.create_user(s, "Admin", PASSWORD)
+        u = auth.create_user(s, "Admin", PASSWORD, Role.ADMIN)
         s.commit()
         return u
 
@@ -831,7 +831,7 @@ def test_add_passkey_rejects(client, user, db, public_url):
     assert client.post(PASSKEYS, json=body).status_code == 400
     # The challenge belongs to the user who confirmed the password.
     with db() as s:
-        auth.create_user(s, "bob", PASSWORD)
+        auth.create_user(s, "bob", PASSWORD, Role.VIEWER)
         s.commit()
     login(client, "bob")
     body["credential"] = Authenticator(ORIGIN).create(options)
@@ -855,7 +855,7 @@ def test_delete_passkey(client, user, db, public_url):
     url = f"{PASSKEYS}/{client.get(PASSKEYS).json()[0]['id']}/delete"
     assert client.post(url, json={"current_password": "wrong password!!"}).status_code == 400
     with db() as s:
-        auth.create_user(s, "bob", PASSWORD)
+        auth.create_user(s, "bob", PASSWORD, Role.VIEWER)
         s.commit()
     other = TestClient(app)
     login(other, "bob")

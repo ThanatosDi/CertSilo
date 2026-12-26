@@ -34,7 +34,9 @@ import {
 } from '@/components/ui/table'
 import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
 const FERNET = 'fernet'
 
 const providers = ref<Schemas['DnsProviderOut'][]>([])
@@ -92,7 +94,7 @@ async function addEnv(name: string) {
 
 function storageName(id: string | null | undefined) {
   if (!id) return 'Fernet (DB)'
-  return managers.value.find((m) => m.id === id)?.name ?? id
+  return managers.value.find((m) => m.id === id)?.name ?? 'Secret Manager'
 }
 
 async function loadLegoProviders() {
@@ -101,6 +103,10 @@ async function loadLegoProviders() {
 }
 
 async function load() {
+  if (!auth.can('admin')) {
+    providers.value = (await api.GET('/api/dns-providers')).data ?? []
+    return
+  }
   const [p, m, t] = await Promise.all([
     api.GET('/api/dns-providers'),
     api.GET('/api/secret-managers'),
@@ -223,7 +229,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
         </p>
       </div>
       <Dialog v-model:open="open">
-        <Button @click="openCreate">{{ t('common.add') }}</Button>
+        <Button v-if="auth.can('admin')" @click="openCreate">{{ t('common.add') }}</Button>
         <DialogContent
           class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
           @pointer-down-outside.prevent
@@ -359,7 +365,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
           <TableHead>{{ t('dns.provider') }}</TableHead>
           <TableHead>{{ t('dns.storageColumn') }}</TableHead>
           <TableHead>{{ t('dns.fields') }}</TableHead>
-          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
+          <TableHead v-if="auth.can('admin')" class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -372,7 +378,7 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
               {{ env }}
             </Badge>
           </TableCell>
-          <TableCell class="space-x-2 text-right">
+          <TableCell v-if="auth.can('admin')" class="space-x-2 text-right">
             <Button size="sm" variant="outline" @click="openEdit(p)">{{ t('common.edit') }}</Button>
             <Button size="sm" variant="destructive" @click="askRemove(p)">{{ t('common.delete') }}</Button>
           </TableCell>

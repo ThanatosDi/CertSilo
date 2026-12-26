@@ -17,11 +17,19 @@ export function onUnauthorized(handler: () => void) {
   unauthorizedHandler = handler
 }
 
+let forbiddenHandler: (() => void) | null = null
+
+/** Called when an API call is not allowed for the role, e.g. after it was changed. */
+export function onForbidden(handler: () => void) {
+  forbiddenHandler = handler
+}
+
 const AUTH_PROBES = new Set(['/api/auth/login', '/api/auth/me', '/api/auth/passkeys/login'])
 
 api.use({
   onResponse({ response, schemaPath }) {
     if (response.status === 401 && !AUTH_PROBES.has(schemaPath)) unauthorizedHandler?.()
+    if (response.status === 403) forbiddenHandler?.()
   },
 })
 

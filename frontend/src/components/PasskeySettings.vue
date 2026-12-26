@@ -78,7 +78,7 @@ function remove(passkey: Schemas['PasskeyOut']) {
   return openDialog(deleteOpen)
 }
 
-async function confirmAdd(body: Schemas['PasskeyConfirmation']) {
+async function confirmAdd(body: Schemas['IdentityConfirmation']) {
   const { data, error: err } = await api.POST('/api/auth/passkeys/options', { body })
   if (!data) return errorMessage(err)
   options = data as unknown as PublicKeyCredentialCreationOptionsJSON
@@ -104,7 +104,7 @@ async function register() {
   }
 }
 
-async function confirmDelete(body: Schemas['PasskeyConfirmation']) {
+async function confirmDelete(body: Schemas['IdentityConfirmation']) {
   if (!deleting.value) return
   const { error: err } = await api.POST('/api/auth/passkeys/{passkey_id}/delete', {
     params: { path: { passkey_id: deleting.value.id } },

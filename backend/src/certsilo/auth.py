@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from certsilo.audit import Auditor
 from certsilo.config import Settings
 from certsilo.general_settings import load_general_settings
-from certsilo.models import AuditLog, User, UserSession
+from certsilo.models import AuditLog, Role, User, UserSession
 
 SESSION_COOKIE = "certsilo_session"
 LOGIN_ACTION = "auth.login"
@@ -35,6 +35,13 @@ TWO_FACTOR_DISABLE = "auth.two_factor_disable"
 TWO_FACTOR_RECOVERY_CODES = "auth.two_factor_recovery_codes"
 PASSKEY_ADD = "auth.passkey_add"
 PASSKEY_DELETE = "auth.passkey_delete"
+USER_CREATE = "user.create"
+USER_SET_ROLE = "user.set_role"
+USER_SET_PASSWORD = "user.set_password"
+USER_ENABLE = "user.enable"
+USER_DISABLE = "user.disable"
+USER_DISABLE_2FA = "user.disable_2fa"
+USER_DELETE_PASSKEYS = "user.delete_passkeys"
 THROTTLED = "throttled"  # detail.reason of a refused attempt
 WRONG_CODE = "wrong two-factor code"  # detail.reason
 UNKNOWN_PASSKEY_USER = "(passkey)"  # actor of a failed login with a passkey
@@ -101,13 +108,13 @@ def get_user_by_username(session: Session, username: str) -> User | None:
     return session.scalar(select(User).where(User.username == normalize_username(username)))
 
 
-def create_user(session: Session, username: str, password: str) -> User:
+def create_user(session: Session, username: str, password: str, role: Role) -> User:
     name = normalize_username(username)
     if not name:
         raise ValueError("username must not be empty")
     if get_user_by_username(session, name):
         raise ValueError(f"user {name!r} already exists")
-    user = User(username=name, password_hash=hash_password(password))
+    user = User(username=name, password_hash=hash_password(password), role=role)
     session.add(user)
     session.flush()
     return user
@@ -295,8 +302,8 @@ def login_code_throttled(
 def sign_in_change_throttled(
     session: Session, user: User, auditor: Auditor, settings: Settings, action: str
 ) -> bool:
-    """Too many wrong passwords or codes for this user when changing two-factor authentication
-    or passkeys."""
+    """Too many wrong passwords or codes for this user when changing two-factor authentication,
+    passkeys or other users."""
     actions = (
         TWO_FACTOR_SETUP,
         TWO_FACTOR_ENABLE,
@@ -304,6 +311,13 @@ def sign_in_change_throttled(
         TWO_FACTOR_RECOVERY_CODES,
         PASSKEY_ADD,
         PASSKEY_DELETE,
+        USER_CREATE,
+        USER_SET_ROLE,
+        USER_SET_PASSWORD,
+        USER_ENABLE,
+        USER_DISABLE,
+        USER_DISABLE_2FA,
+        USER_DELETE_PASSKEYS,
     )
     where = (AuditLog.action.in_(actions), AuditLog.actor_id == user.id)
     if _count_recent(session, settings, *where) < settings.login_max_failures:

@@ -23,6 +23,7 @@ const props = withDefaults(
     destructive?: boolean
     /** Ask for a two-factor code too. */
     codeRequired?: boolean
+    passwordLabel?: string
     /** Returns an error message; undefined closes the dialog. */
     action: (body: { current_password: string; code: string }) => Promise<string | undefined>
   }>(),
@@ -62,7 +63,7 @@ async function submit() {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="sm:max-w-sm"
+      class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm"
       @pointer-down-outside.prevent
     >
       <DialogHeader>
@@ -72,7 +73,7 @@ async function submit() {
       <form class="space-y-4" @submit.prevent="submit">
         <slot />
         <div class="space-y-2">
-          <Label for="tfa-password">{{ t('password.current') }}</Label>
+          <Label for="tfa-password">{{ passwordLabel ?? t('password.current') }}</Label>
           <Input
             id="tfa-password"
             v-model="password"

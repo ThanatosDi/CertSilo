@@ -7,7 +7,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 
 from certsilo import auth, passkeys
 from certsilo.api import confirm
-from certsilo.api.auth import CODE_REQUIRED, THROTTLED_LOGIN, start_session
+from certsilo.api.auth import THROTTLED_LOGIN, start_session
 from certsilo.api.deps import (
     AuditDep,
     CipherDep,
@@ -18,10 +18,10 @@ from certsilo.api.deps import (
     client_ip,
 )
 from certsilo.audit import Auditor
-from certsilo.models import Passkey, User
+from certsilo.models import Passkey
 from certsilo.schemas import (
+    IdentityConfirmation,
     PasskeyConfigOut,
-    PasskeyConfirmation,
     PasskeyCreate,
     PasskeyLogin,
     PasskeyOut,
@@ -110,27 +110,9 @@ def list_passkeys(session: SessionDep, user: CurrentUser):
     return passkeys.list_passkeys(session, user)
 
 
-def _confirm(
-    body: PasskeyConfirmation,
-    session: SessionDep,
-    user: User,
-    cipher: CipherDep,
-    settings: SettingsDep,
-    audit: Auditor,
-    action: str,
-) -> None:
-    confirm.lock(session, user)
-    confirm.check_throttle(session, user, audit, settings, action)
-    confirm.check_password(session, user, audit, action, body.current_password)
-    if user.two_factor_enabled:
-        if not body.code:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, CODE_REQUIRED)
-        confirm.check_code(session, user, cipher, audit, action, body.code)
-
-
 @router.post("/options")
 def registration_options(
-    body: PasskeyConfirmation,
+    body: IdentityConfirmation,
     response: Response,
     session: SessionDep,
     user: CurrentUser,
@@ -140,7 +122,7 @@ def registration_options(
     origin: OriginDep,
 ) -> dict[str, Any]:
     """Start adding a passkey. Its challenge is only given out after the confirmation."""
-    _confirm(body, session, user, cipher, settings, audit, auth.PASSKEY_ADD)
+    confirm.identity(session, user, cipher, settings, audit, auth.PASSKEY_ADD, body)
     options, sealed = passkeys.begin_registration(session, user, cipher, origin)
     session.commit()  # the code is used up
     _set_challenge(response, sealed, settings)
@@ -176,7 +158,7 @@ def add_passkey(
 @router.post("/{passkey_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
 def delete_passkey(
     passkey_id: uuid.UUID,
-    body: PasskeyConfirmation,
+    body: IdentityConfirmation,
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
@@ -189,7 +171,7 @@ def delete_passkey(
     passkey = session.get(Passkey, passkey_id, with_for_update=True)
     if passkey is None or passkey.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "passkey not found")
-    _confirm(body, session, user, cipher, settings, audit, auth.PASSKEY_DELETE)
+    confirm.identity(session, user, cipher, settings, audit, auth.PASSKEY_DELETE, body)
     session.delete(passkey)
     auth.revoke_user_sessions(session, user, keep_token=token)
     audit.record(

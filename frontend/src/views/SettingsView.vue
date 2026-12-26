@@ -2,13 +2,20 @@
 import { computed } from 'vue'
 
 import { t } from '@/i18n'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 const tabs = computed(() => [
+  ...(auth.can('admin') ? adminTabs.value : []),
+  { to: '/settings/system', label: t('settings.system') },
+])
+const adminTabs = computed(() => [
   { to: '/settings/general', label: t('settings.general') },
+  { to: '/settings/users', label: t('settings.users') },
   { to: '/settings/secret-managers', label: t('settings.secretManagers') },
   { to: '/settings/notifications', label: t('settings.notifications') },
   { to: '/settings/audit-logs', label: t('settings.auditLog') },
-  { to: '/settings/system', label: t('settings.system') },
 ])
 </script>
 

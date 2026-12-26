@@ -8,10 +8,19 @@ import { ref } from 'vue'
 import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
 
+export type Role = Schemas['Role']
+/** Each one may do everything that the ones after it may. */
+export const ROLES: Role[] = ['admin', 'operator', 'viewer']
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Schemas['UserOut'] | null>(null)
   // Whether /api/auth/me has been asked once since the page loaded.
   const checked = ref(false)
+
+  /** Whether to show something. The API decides again for every request. */
+  function can(role: Role) {
+    return !!user.value && ROLES.indexOf(user.value.role) <= ROLES.indexOf(role)
+  }
 
   async function fetchMe() {
     const { data } = await api.GET('/api/auth/me')
@@ -71,5 +80,5 @@ export const useAuthStore = defineStore('auth', () => {
     checked.value = true
   }
 
-  return { user, checked, fetchMe, login, loginWithPasskey, logout, clear }
+  return { user, checked, can, fetchMe, login, loginWithPasskey, logout, clear }
 })

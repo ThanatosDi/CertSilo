@@ -30,7 +30,7 @@ from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
 from certsilo.main import app
 from certsilo.migrate import MIGRATIONS_DIR, upgrade_db
-from certsilo.models import AuditLog, Base, RecoveryCode
+from certsilo.models import AuditLog, Base, RecoveryCode, Role, User
 from certsilo.worker.lock import issuance_lock
 
 SERVER_URL = os.environ.get("CERTSILO_TEST_POSTGRES_URL")
@@ -176,7 +176,7 @@ def db(engine, settings, monkeypatch) -> Iterator[sessionmaker[Session]]:
 def client(db) -> TestClient:
     """Logged in."""
     with db() as s:
-        auth.create_user(s, "admin", PASSWORD)
+        auth.create_user(s, "admin", PASSWORD, Role.ADMIN)
         s.commit()
     client = TestClient(app)
     r = client.post("/api/auth/login", json={"username": "admin", "password": PASSWORD})
@@ -255,3 +255,54 @@ def test_a_passkey_response_signs_in_once(client):
     body = {"credential": device.get(options)}
     codes = post_at_once(f"{passkeys}/login", body, dict(browser.cookies))
     assert codes == {200: 1, 401: PARALLEL - 1}
+
+
+# --- users -------------------------------------------------------------------------
+
+
+def test_administrators_cannot_all_demote_each_other(client, db):
+    """At the same time: one of them must be left."""
+    with db() as s:
+        auth.create_user(s, "second", PASSWORD, Role.ADMIN)
+        s.commit()
+        ids = {u.username: u.id for u in s.scalars(select(User))}
+    other = TestClient(app)
+    r = other.post("/api/auth/login", json={"username": "second", "password": PASSWORD})
+    assert r.status_code == 200
+    calls = [(client, ids["second"]), (other, ids["admin"])]
+
+    def demote() -> int:
+        caller, target = calls.pop()
+        body = {"current_password": PASSWORD, "role": "viewer"}
+        return caller.post(f"/api/users/{target}/role", json=body).status_code
+
+    assert Counter(at_once(demote, times=2)) == {200: 1, 403: 1}
+    with db() as s:
+        assert len(s.scalars(select(User).where(User.role == Role.ADMIN)).all()) == 1
+
+
+def test_existing_users_become_administrators_and_restricted_ones_lose_access(
+    empty_url, monkeypatch
+):
+    monkeypatch.setenv("CERTSILO_DATABASE_URL", empty_url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    command.upgrade(cfg, "f6a8b0c2d4e5")
+    engine = create_engine(empty_url)
+    insert = (
+        "INSERT INTO users (id, username, password_hash, is_active{}) VALUES (:id, :n, 'x', true{})"
+    )
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(insert.format("", "")), {"id": uuid.uuid4(), "n": "old"})
+        command.upgrade(cfg, "a7b9c1d3e5f6")
+        with engine.begin() as conn:
+            assert conn.scalar(text("SELECT role FROM users")) == "admin"
+            values = {"id": uuid.uuid4(), "n": "new"}
+            conn.execute(text(insert.format(", role", ", 'viewer'")), values)
+        command.downgrade(cfg, "f6a8b0c2d4e5")
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT username, is_active FROM users")).all()
+            assert dict(map(tuple, rows)) == {"old": True, "new": False}
+    finally:
+        engine.dispose()
