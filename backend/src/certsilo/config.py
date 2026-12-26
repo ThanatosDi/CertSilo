@@ -1,20 +1,50 @@
-"""Application settings loaded from environment variables (prefix ``CERTSILO_``)."""
+"""Application settings loaded from environment variables (prefix ``CERTSILO_``).
+
+A value can also come from a Docker secret, ``/run/secrets/certsilo_<setting>``; an environment
+variable with the same name wins, even an empty one.
+"""
 
 from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import make_url
+
+SECRETS_DIR = Path("/run/secrets")
+
+
+def _with_password(url: str, password: SecretStr | None) -> str:
+    if password is None:
+        return url
+    # Encodes special characters. For Redis too: its URLs have the same form.
+    parsed = make_url(url)
+    # Without a user name (usual for Redis), SQLAlchemy would leave out the password too.
+    parsed = parsed.set(username=parsed.username or "", password=password.get_secret_value())
+    return parsed.render_as_string(hide_password=False)
 
 
 class DatabaseSettings(BaseSettings):
     """Only what the ``alembic`` CLI needs, so it runs without CERTSILO_ENCRYPTION_KEY."""
 
-    model_config = SettingsConfigDict(env_prefix="CERTSILO_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="CERTSILO_",
+        env_file=".env",
+        extra="ignore",
+        # A missing directory would cause a warning.
+        secrets_dir=SECRETS_DIR if SECRETS_DIR.is_dir() else None,
+    )
 
     database_url: str = "postgresql+psycopg://certsilo:certsilo@localhost:5432/certsilo"
+    # Put into database_url, so that the URL itself does not have to contain it.
+    database_password: SecretStr | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _database_password(self):
+        self.database_url = _with_password(self.database_url, self.database_password)
+        return self
 
 
 class Settings(DatabaseSettings):
@@ -23,6 +53,8 @@ class Settings(DatabaseSettings):
     encryption_key: SecretStr = Field(min_length=16)
 
     redis_url: str = "redis://localhost:6379/0"
+    # Put into redis_url, like database_password.
+    redis_password: SecretStr | None = Field(default=None, min_length=1)
 
     # Login sessions (HttpOnly cookie). Idle timeout: each request extends the session.
     session_ttl_hours: int = 12
@@ -61,6 +93,11 @@ class Settings(DatabaseSettings):
     # Renewal scan (Celery Beat)
     renew_scan_hour: int = 3
     renew_before_days: int = 30
+
+    @model_validator(mode="after")
+    def _redis_password(self):
+        self.redis_url = _with_password(self.redis_url, self.redis_password)
+        return self
 
     @field_validator("public_url")
     @classmethod

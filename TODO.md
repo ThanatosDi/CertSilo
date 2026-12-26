@@ -14,14 +14,6 @@
   - 代價：目標主機不檢查網域、憑證鏈與新舊，不會自動切回舊憑證，也沒有檔案大小限制，須由 CertSilo 送出前檢查。另一種做法是固定命令加腳本（`cert-receive`），檢查較完整但設定較多
   - 研究紀錄：`docs/deploy-hooks/`（`sftp-research.md` 為傾向的做法，`ssh-command-design.html` 為固定命令加腳本的設計與架構圖）
   - 待決定：能否接受上述代價；是否發布並維護 image；一台主機有多張憑證時，共用一個使用者或每張一個；無法以 TLS 確認的目標是否允許啟用
-- [ ] Docker secrets（`compose.yml`）：`CERTSILO_ENCRYPTION_KEY`、DB 密碼、Redis 密碼改用 `/run/secrets` 的檔案，不出現在 `docker inspect`
-  - `config.py` 設定 `secrets_dir`（目錄存在才設）；檔名為 `CERTSILO_<欄位名>`。環境變數優先於 secret，空字串也算，所以 compose 要整行刪除，不能留 `${X:-}`
-  - 非 Swarm 時沿用 host 的檔案權限，`uid` / `gid` / `mode` 無效；`certsilo` 以 UID 10001 執行，必須讀得到
-  - `POSTGRES_PASSWORD_FILE` 只在第一次初始化時生效，且不能與 `POSTGRES_PASSWORD` 同時設定
-  - 搬移既有部署時，`CERTSILO_ENCRYPTION_KEY` 的值必須完全相同；`secrets/` 需加進 `.gitignore` 與 `.dockerignore`
-- [ ] Redis 密碼（`compose.yml`）：目前無驗證，但沒有對外開放 port
-  - 不要用 `sh -c "exec redis-server ..."`：會跳過官方 entrypoint 的降權，以 root 執行。先寫入含 `requirepass` 的設定檔，再 `exec docker-entrypoint.sh redis-server <設定檔>`
-  - healthcheck 不能只用 `redis-cli ping`：未驗證時 exit code 仍是 0
 
 ## 待驗證（需真實帳號）
 

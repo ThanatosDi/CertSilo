@@ -15,7 +15,7 @@ SSL/TLS 憑證管理平台。底層使用 [go-acme/lego](https://github.com/go-a
 
 ```bash
 cp .env.example .env
-# 編輯 .env，至少設定 CERTSILO_ENCRYPTION_KEY 與 POSTGRES_PASSWORD
+# 編輯 .env，至少設定 CERTSILO_ENCRYPTION_KEY 與 POSTGRES_PASSWORD；正式環境還要 REDIS_PASSWORD
 
 # 開發
 docker compose -f compose.dev.yml up -d --build
@@ -42,6 +42,25 @@ docker compose exec certsilo certsilo user create admin
 PostgreSQL 資料存在 host 目錄 `./data/postgres`（bind mount，可用 `.env` 的 `CERTSILO_PG_DATA_DIR` 改位置），`docker compose down -v` 不會刪除它。`POSTGRES_PASSWORD` 只在第一次初始化時生效：之後改密碼要在資料庫內 `ALTER USER`，或刪除該目錄重新初始化（資料會全部消失）。
 
 > **備份**：資料庫 + `CERTSILO_ENCRYPTION_KEY` 必須一起備份，缺一樣加密資料就無法解開。建議用 `docker compose exec db pg_dump -U certsilo certsilo > backup.sql`；直接複製 `data/postgres` 需先停止 `db`。
+
+### 正式環境的密碼與加密金鑰
+
+`compose.yml` 把 `.env` 的 `CERTSILO_ENCRYPTION_KEY`、`POSTGRES_PASSWORD`、`REDIS_PASSWORD` 以檔案放進 container 的 `/run/secrets`（需要 Docker Compose 2.21 以上），不會出現在 `docker inspect`。`.env` 仍是明文，請限制讀取權限（`chmod 600 .env`）。能使用 Docker 的人仍可進入 container 讀取這些檔案。
+
+- 值含有 `$`、`#`、空格或引號時，在 `.env` 用單引號包住整個值。值的開頭與結尾不能是空白。
+- 更換 `REDIS_PASSWORD`：修改 `.env` 後執行 `docker compose up -d --force-recreate`；只執行 `up -d` 會繼續使用舊值。
+- 更換 `POSTGRES_PASSWORD`：先執行 `docker compose exec db psql -U certsilo -c '\password'` 修改資料庫內的密碼，再依上一項修改 `.env` 並重建。只改 `.env` 會連不上資料庫。
+- `CERTSILO_ENCRYPTION_KEY` 不能更換，否則已儲存的認證都無法解開。
+
+從使用環境變數的舊版 `compose.yml` 升級：
+
+1. 備份資料庫與 `.env`。
+2. 在 `.env` 加上 `REDIS_PASSWORD`，其他值不要改。
+3. 換成新的 `compose.yml` 與新版 image，再執行 `docker compose up -d`。舊版 image 不會讀取 `/run/secrets`。
+
+不使用 Compose 時，`certsilo` 也可以讀取 `/run/secrets/certsilo_<設定名稱>`，例如 `certsilo_encryption_key`、`certsilo_database_password`、`certsilo_redis_password`；後兩者會填入 `CERTSILO_DATABASE_URL` 與 `CERTSILO_REDIS_URL`。同名的環境變數優先，即使是空字串。
+
+`compose.dev.yml` 維持使用環境變數，Redis 沒有密碼，只開放在 `127.0.0.1`。
 
 ## 本機開發
 
