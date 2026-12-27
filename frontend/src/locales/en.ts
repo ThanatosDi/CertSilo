@@ -286,6 +286,7 @@ export default {
     eventsLegend: 'Notify on',
     eventFailed: 'Issuance / renewal failed',
     eventIssued: 'Issued / renewed',
+    eventExpiring: 'Secret manager credentials expire',
     selectEvent: 'Select at least one',
     sendTest: 'Send test',
     sending: 'Sending…',
@@ -317,6 +318,15 @@ export default {
     formatOk:
       'The key format is valid. For this type, access is only verified when a ref is read',
     lastTest: 'Last test',
+    expiresOn: 'Expires',
+    expiresOnOptional: 'Credentials expire on (optional)',
+    expiryHint: 'If set, notifications are sent 14, 7 and 1 days before and on the day itself.',
+    expiryHintProton:
+      'CertSilo cannot read the expiry date of a PAT. To find it, sign in to your Proton account on your own computer and run pass-cli pat list.',
+    expiryCleared:
+      'The previous date does not apply to the new credentials. Enter the new one, or leave it empty for no reminders.',
+    daysLeft: 'Days left: {days}',
+    expired: 'Expired',
     empty: 'Nothing configured yet. DNS keys are stored in the database, encrypted with Fernet.',
   },
   audit: {

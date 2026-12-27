@@ -5,7 +5,7 @@ Except a new two-factor secret and new recovery codes, shown to their user once.
 
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -41,6 +41,7 @@ class SecretManagerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     type: str
     credentials: dict[str, Any]
+    expires_on: date | None = None
 
 
 class SecretManagerTest(BaseModel):
@@ -63,6 +64,9 @@ class SecretManagerUpdate(BaseModel):
     enabled: bool | None = None
     credentials: dict[str, Any] | None = None
     """Replaces the credentials. Secrets are required; omitted other settings are kept."""
+    expires_on: date | None = None
+    """``null`` removes it. If omitted, it is kept, unless ``credentials`` are replaced: the date
+    belonged to the old ones."""
 
 
 class SecretManagerOut(ORM):
@@ -70,13 +74,14 @@ class SecretManagerOut(ORM):
     name: str
     type: str
     enabled: bool
+    expires_on: date | None
     last_checked_at: datetime | None
     last_status: str | None
 
 
 # --- Notifications -----------------------------------------------------------
 
-NotificationEvent = Literal["certificate.issued", "certificate.failed"]
+NotificationEvent = Literal["certificate.issued", "certificate.failed", "secret_manager.expiring"]
 NotificationEvents = Annotated[
     list[NotificationEvent], Field(min_length=1), AfterValidator(lambda v: sorted(set(v)))
 ]

@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -56,6 +57,10 @@ class SecretManager(TimestampMixin, Base):
     # JSON of the backend's Credentials model, encrypted; context secret_managers:{id}:credentials
     credentials_ciphertext: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)
+    # When the credentials stop working, entered by the user: a PAT cannot read its own expiry.
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    # Last reminder sent for ``expires_on``: one of ``EXPIRY_REMINDER_DAYS``.
+    expiry_notified_days: Mapped[int | None]
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_status: Mapped[str | None] = mapped_column(Text)
 

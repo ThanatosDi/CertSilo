@@ -23,6 +23,10 @@ celery_app.conf.update(
             "task": "certsilo.worker.tasks.scan_renewals",
             "schedule": crontab(hour=settings.renew_scan_hour, minute=0),
         },
+        "remind-expiring-secret-managers": {
+            "task": "certsilo.worker.tasks.remind_expiring_secret_managers",
+            "schedule": crontab(hour=settings.renew_scan_hour, minute=15),
+        },
         "purge-audit-logs": {
             "task": "certsilo.worker.tasks.purge_audit_logs",
             "schedule": crontab(hour=settings.renew_scan_hour, minute=30),

@@ -1145,7 +1145,7 @@ export interface components {
              */
             url: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[];
             /**
              * Enabled
              * @default true
@@ -1164,7 +1164,7 @@ export interface components {
             /** Service */
             service: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[];
             /** Enabled */
             enabled: boolean;
             /** Last Sent At */
@@ -1198,7 +1198,7 @@ export interface components {
             /** Url */
             url?: string | null;
             /** Events */
-            events?: ("certificate.issued" | "certificate.failed")[] | null;
+            events?: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[] | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -1273,6 +1273,8 @@ export interface components {
             credentials: {
                 [key: string]: unknown;
             };
+            /** Expires On */
+            expires_on?: string | null;
         };
         /** SecretManagerOut */
         SecretManagerOut: {
@@ -1287,6 +1289,8 @@ export interface components {
             type: string;
             /** Enabled */
             enabled: boolean;
+            /** Expires On */
+            expires_on: string | null;
             /** Last Checked At */
             last_checked_at: string | null;
             /** Last Status */
@@ -1337,6 +1341,8 @@ export interface components {
             credentials?: {
                 [key: string]: unknown;
             } | null;
+            /** Expires On */
+            expires_on?: string | null;
         };
         /** SystemComponent */
         SystemComponent: {

@@ -7,6 +7,7 @@ credentials, so it is stored encrypted and never returned by the API or written 
 import base64
 import logging
 import re
+from datetime import date
 from enum import StrEnum
 from urllib.parse import quote, unquote
 
@@ -14,11 +15,13 @@ import apprise
 
 from certsilo.crypto import Cipher, context_for
 from certsilo.general_settings import GeneralSettings
-from certsilo.models import Certificate, NotificationChannel
+from certsilo.models import Certificate, NotificationChannel, SecretManager
 
 TABLE = "notification_channels"
 SEND_TIMEOUT_SECONDS = 30
 MAX_ERROR_LENGTH = 500
+# A reminder is sent this many days before credentials expire, and on the day itself.
+EXPIRY_REMINDER_DAYS = (14, 7, 1, 0)
 
 _TEXTS = {
     "zh-TW": {
@@ -29,6 +32,12 @@ _TEXTS = {
         "expires": "到期日：{date}（{timezone}）",
         "reason": "原因：{reason}",
         "unknown": "不明",
+        "sm_expiring": "Secret Manager 認證即將到期：{name}",
+        "sm_expired": "Secret Manager 認證已到期：{name}",
+        "sm_name": "Secret Manager：{name}（{type}）",
+        "sm_date": "到期日：{date}",
+        "sm_days": "剩餘天數：{days}",
+        "sm_action": "請更換認證並更新到期日，否則使用它的憑證無法簽發或續期。",
         "test_title": "測試通知",
         "test_body": "收到這則訊息代表通知設定正確。",
     },
@@ -40,6 +49,13 @@ _TEXTS = {
         "expires": "Expires: {date} ({timezone})",
         "reason": "Reason: {reason}",
         "unknown": "unknown",
+        "sm_expiring": "Secret manager credentials expire soon: {name}",
+        "sm_expired": "Secret manager credentials have expired: {name}",
+        "sm_name": "Secret manager: {name} ({type})",
+        "sm_date": "Expires: {date}",
+        "sm_days": "Days left: {days}",
+        "sm_action": "Replace the credentials and update the expiry date. Otherwise certificates "
+        "that use them cannot be issued or renewed.",
         "test_title": "Test notification",
         "test_body": "If you received this message, the notification settings are correct.",
     },
@@ -60,6 +76,7 @@ _apprise_log.propagate = False
 class Event(StrEnum):
     CERTIFICATE_ISSUED = "certificate.issued"
     CERTIFICATE_FAILED = "certificate.failed"
+    SECRET_MANAGER_EXPIRING = "secret_manager.expiring"
 
 
 class InvalidNotificationUrl(Exception):
@@ -147,6 +164,28 @@ def certificate_message(
         reason = (cert.last_error or texts["unknown"])[:MAX_ERROR_LENGTH]
         lines.append(texts["reason"].format(reason=reason))
     return f"[CertSilo] {title.format(name=cert.name)}", "\n".join(lines)
+
+
+def expiry_reminder(expires_on: date, today: date) -> int | None:
+    """The reminder that applies today, one of ``EXPIRY_REMINDER_DAYS``; None if too early."""
+    left = (expires_on - today).days
+    return min((days for days in EXPIRY_REMINDER_DAYS if left <= days), default=None)
+
+
+def expiry_message(
+    manager: SecretManager, type_name: str, today: date, general: GeneralSettings
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    left = (manager.expires_on - today).days
+    lines = [
+        texts["sm_name"].format(name=manager.name, type=type_name),
+        texts["sm_date"].format(date=manager.expires_on.isoformat()),
+    ]
+    if left >= 0:
+        lines.append(texts["sm_days"].format(days=left))
+    lines.append(texts["sm_action"])
+    title = texts["sm_expiring" if left >= 0 else "sm_expired"]
+    return f"[CertSilo] {title.format(name=manager.name)}", "\n".join(lines)
 
 
 def test_message(general: GeneralSettings) -> tuple[str, str]:

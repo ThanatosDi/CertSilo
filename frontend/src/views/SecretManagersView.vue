@@ -31,9 +31,14 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useSettingsStore } from '@/stores/settings'
 
 type JsonSchemaProp = { title?: string; format?: string; default?: unknown; description?: string }
 
+/** From this many days before the expiry date on, the list points it out. */
+const EXPIRES_SOON_DAYS = 14
+
+const { formatDate, daysUntil } = useSettingsStore()
 const types = ref<Schemas['SecretManagerType'][]>([])
 const managers = ref<Schemas['SecretManagerOut'][]>([])
 
@@ -44,6 +49,7 @@ const emptyForm = () => ({
   name: '',
   type: '',
   enabled: true,
+  expiresOn: '',
   credentials: {} as Record<string, string>,
 })
 const form = ref(emptyForm())
@@ -70,6 +76,14 @@ const enteredCredentials = computed(() =>
   Object.fromEntries(Object.entries(form.value.credentials).filter(([, v]) => v !== '')),
 )
 const replacing = computed(() => Object.keys(enteredCredentials.value).length > 0)
+
+// The stored date belongs to the stored credentials.
+watch(replacing, (now) => {
+  if (!editing.value) return
+  const stored = editing.value.expires_on ?? ''
+  if (now && form.value.expiresOn === stored) form.value.expiresOn = ''
+  else if (!now && !form.value.expiresOn) form.value.expiresOn = stored
+})
 
 function placeholder(field: { secret: boolean; placeholder: string }) {
   if (!editing.value) return field.placeholder
@@ -104,7 +118,13 @@ function openCreate() {
 function openEdit(manager: Schemas['SecretManagerOut']) {
   editing.value = manager
   // Stored credentials are never sent to the browser.
-  form.value = { ...emptyForm(), name: manager.name, type: manager.type, enabled: manager.enabled }
+  form.value = {
+    ...emptyForm(),
+    name: manager.name,
+    type: manager.type,
+    enabled: manager.enabled,
+    expiresOn: manager.expires_on ?? '',
+  }
   error.value = ''
   open.value = true
 }
@@ -115,6 +135,10 @@ function update(manager: Schemas['SecretManagerOut']) {
   if (form.value.name !== manager.name) body.name = form.value.name
   if (form.value.enabled !== manager.enabled) body.enabled = form.value.enabled
   if (replacing.value) body.credentials = enteredCredentials.value
+  if (form.value.expiresOn !== (manager.expires_on ?? ''))
+    body.expires_on = form.value.expiresOn || null
+  // Replacing the credentials removes the date unless it is sent again.
+  else if (replacing.value && form.value.expiresOn) body.expires_on = form.value.expiresOn
   if (!Object.keys(body).length) return { error: undefined }
   return api.PATCH('/api/secret-managers/{manager_id}', {
     params: { path: { manager_id: manager.id } },
@@ -133,6 +157,7 @@ async function save() {
             name: form.value.name,
             type: form.value.type,
             credentials: enteredCredentials.value,
+            expires_on: form.value.expiresOn || null,
           },
         })
     if (err) {
@@ -309,6 +334,19 @@ onMounted(load)
                 :autocomplete="field.secret ? 'new-password' : 'off'"
               />
             </div>
+            <div v-if="form.type" class="space-y-2">
+              <Label for="sm-expires">{{ t('secretManagers.expiresOnOptional') }}</Label>
+              <Input id="sm-expires" v-model="form.expiresOn" type="date" max="9999-12-31" />
+              <p v-if="editing?.expires_on && replacing && !form.expiresOn" class="text-sm text-destructive">
+                {{ t('secretManagers.expiryCleared') }}
+              </p>
+              <p class="text-sm text-muted-foreground">
+                {{ t('secretManagers.expiryHint') }}
+                <template v-if="form.type === 'proton_pass'">
+                  {{ t('secretManagers.expiryHintProton') }}
+                </template>
+              </p>
+            </div>
             <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
             <p
               v-if="testResult"
@@ -342,6 +380,7 @@ onMounted(load)
           <TableHead>{{ t('common.name') }}</TableHead>
           <TableHead>{{ t('common.type') }}</TableHead>
           <TableHead>{{ t('common.status') }}</TableHead>
+          <TableHead>{{ t('secretManagers.expiresOn') }}</TableHead>
           <TableHead>{{ t('secretManagers.lastTest') }}</TableHead>
           <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
@@ -355,6 +394,19 @@ onMounted(load)
               {{ m.enabled ? t('common.enabled') : t('common.disabled') }}
             </Badge>
           </TableCell>
+          <TableCell class="space-x-2">
+            <template v-if="m.expires_on">
+              <span>{{ formatDate(m.expires_on) }}</span>
+              <Badge v-if="daysUntil(m.expires_on) <= EXPIRES_SOON_DAYS" variant="destructive">
+                {{
+                  daysUntil(m.expires_on) < 0
+                    ? t('secretManagers.expired')
+                    : t('secretManagers.daysLeft', { days: daysUntil(m.expires_on) })
+                }}
+              </Badge>
+            </template>
+            <template v-else>—</template>
+          </TableCell>
           <TableCell class="max-w-xs truncate text-sm text-muted-foreground">
             {{ m.last_status ?? '—' }}
           </TableCell>
@@ -365,7 +417,7 @@ onMounted(load)
           </TableCell>
         </TableRow>
         <TableRow v-if="!managers.length">
-          <TableCell colspan="5" class="text-center text-muted-foreground">
+          <TableCell colspan="6" class="text-center text-muted-foreground">
             {{ t('secretManagers.empty') }}
           </TableCell>
         </TableRow>

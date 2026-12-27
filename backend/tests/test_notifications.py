@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
@@ -20,6 +20,7 @@ from certsilo.audit import CLI, Auditor
 from certsilo.config import Settings
 from certsilo.crypto import Cipher, get_cipher
 from certsilo.db import get_session
+from certsilo.general_settings import GeneralSettings, store_general_settings
 from certsilo.lego.runner import LegoResult
 from certsilo.main import app
 from certsilo.models import (
@@ -30,11 +31,13 @@ from certsilo.models import (
     CertificateStatus,
     DnsProvider,
     NotificationChannel,
+    SecretManager,
 )
 from certsilo.worker import tasks
 
 API = "/api/notification-channels"
 FAILED, ISSUED = "certificate.failed", "certificate.issued"
+EXPIRING = "secret_manager.expiring"
 
 
 @pytest.fixture
@@ -420,3 +423,124 @@ def test_queue_failure_does_not_affect_issuance(ctx, hook, issue, monkeypatch):
     monkeypatch.setattr(tasks.send_notification, "delay", _down)
     assert issue(LegoResult(1, "", "boom"))[0] == "failed"
     assert len(set(tried)) == 2  # one failure does not stop the others
+
+
+# --- expiring secret managers ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("left", "reminder"),
+    [(15, None), (14, 14), (8, 14), (7, 7), (2, 7), (1, 1), (0, 0), (-30, 0)],
+)
+def test_expiry_reminder(left, reminder):
+    today = date(2027, 1, 1)
+    assert notifications.expiry_reminder(today + timedelta(days=left), today) == reminder
+
+
+@pytest.fixture
+def expiring(ctx, monkeypatch):
+    """A secret manager that expires on 2027-01-31, and a way to run the daily check."""
+    manager = SecretManager(
+        id=uuid.uuid4(),
+        name="pp",
+        type="proton_pass",
+        credentials_ciphertext="unused",
+        expires_on=date(2027, 1, 31),
+    )
+    ctx.session.add(manager)
+    ctx.session.commit()
+    queued = []
+    monkeypatch.setattr(tasks.send_notification, "delay", lambda *args: queued.append(args))
+
+    def _run(now):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        queued.clear()
+        monkeypatch.setattr(tasks, "datetime", Clock)
+        tasks.remind_expiring_secret_managers()
+        ctx.session.expire_all()
+        return list(queued)
+
+    return SimpleNamespace(manager=manager, run=_run)
+
+
+def _day(day, hour=3, month=1):
+    return datetime(2027, month, day, hour, 15, tzinfo=UTC)
+
+
+def test_one_reminder_per_stage(ctx, hook, expiring):
+    channel_id = _create(ctx, hook.url, events=[EXPIRING])["id"]
+    _create(ctx, hook.url, "other", [FAILED, ISSUED])
+    days = [day for day in range(1, 32) if expiring.run(_day(day))]
+    assert days == [17, 24, 30, 31]
+    assert expiring.run(_day(5, month=2)) == []
+
+    # A new date starts again; missed days are made up for, once.
+    expiring.manager.expires_on, expiring.manager.expiry_notified_days = date(2027, 3, 10), None
+    ctx.session.commit()
+    [(queued_id, event, title, body)] = expiring.run(_day(5, month=3))
+    assert (queued_id, event) == (channel_id, EXPIRING)
+    assert "即將到期" in title and "pp" in title
+    assert "Proton Pass" in body and "2027-03-10" in body and "剩餘天數：5" in body
+    assert expiring.run(_day(6, month=3)) == []
+    [(_, _, title, body)] = expiring.run(_day(20, month=3))
+    assert "已到期" in title and "剩餘天數" not in body
+
+
+def test_no_reminder_is_lost_without_a_channel(ctx, hook, expiring, monkeypatch):
+    assert expiring.run(_day(24)) == []
+    _create(ctx, hook.url, events=[EXPIRING])
+    assert len(expiring.run(_day(25))) == 1
+
+
+def test_no_reminder_is_lost_when_it_cannot_be_queued(ctx, hook, expiring, monkeypatch):
+    _create(ctx, hook.url, events=[EXPIRING])
+
+    def _down(*_args):
+        raise ConnectionError("redis is down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.send_notification, "delay", _down)
+        expiring.run(_day(24))
+    assert expiring.manager.expiry_notified_days is None
+    assert len(expiring.run(_day(25))) == 1
+
+
+def test_no_reminder_while_disabled_or_without_a_date(ctx, hook, expiring):
+    _create(ctx, hook.url, events=[EXPIRING])
+    expiring.manager.enabled = False
+    ctx.session.commit()
+    assert expiring.run(_day(31)) == []
+    expiring.manager.enabled, expiring.manager.expires_on = True, None
+    ctx.session.commit()
+    assert expiring.run(_day(31)) == []
+
+
+def test_reminder_uses_the_configured_time_zone(ctx, hook, expiring):
+    _create(ctx, hook.url, events=[EXPIRING])
+    evening = _day(16, hour=20)  # already the 17th in Taipei
+    assert expiring.run(evening) == []
+    store_general_settings(ctx.session, GeneralSettings(timezone="Asia/Taipei"))
+    ctx.session.commit()
+    assert len(expiring.run(evening)) == 1
+
+
+def test_date_changed_while_reminding(ctx, hook, expiring, monkeypatch):
+    """The reminder for the previous date does not count for the new one."""
+    _create(ctx, hook.url, events=[EXPIRING])
+
+    def _change_date(*_args):
+        with ctx.factory() as session:
+            manager = session.get(SecretManager, expiring.manager.id)
+            manager.expires_on = date(2027, 2, 1)
+            session.commit()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.send_notification, "delay", _change_date)
+        expiring.run(_day(24))
+    assert expiring.manager.expires_on == date(2027, 2, 1)
+    assert expiring.manager.expiry_notified_days is None
+    assert len(expiring.run(_day(25))) == 1

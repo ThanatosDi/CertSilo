@@ -113,6 +113,7 @@ def create_manager(
         name=body.name,
         type=body.type,
         credentials_ciphertext=encrypt_credentials(cipher, manager_id, creds),
+        expires_on=body.expires_on,
     )
     session.add(manager)
     audit.record(
@@ -197,15 +198,20 @@ def update_manager(
         manager.credentials_ciphertext = encrypt_credentials(cipher, manager.id, creds)
         manager.last_status = None
         manager.last_checked_at = None
+    changed = set(body.model_dump(exclude_unset=True, exclude_none=True))
+    changed.discard("expires_on")
+    # Without a new date, that of the replaced credentials is removed.
+    date_given = "expires_on" in body.model_fields_set or body.credentials is not None
+    if date_given and manager.expires_on != body.expires_on:
+        changed.add("expires_on")
+        manager.expires_on = body.expires_on
+        manager.expiry_notified_days = None
     audit.record(
         "secret_manager.update",
         target_type="secret_manager",
         target_id=manager.id,
         # Which fields changed; credentials are reported as replaced, never their values.
-        detail={
-            "name": manager.name,
-            "changed": sorted(body.model_dump(exclude_unset=True, exclude_none=True)),
-        },
+        detail={"name": manager.name, "changed": sorted(changed)},
     )
     session.commit()
     return manager
