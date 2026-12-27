@@ -48,5 +48,28 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  return { general, apply, load, formatDateTime }
+  /** A date without a time (``2027-01-31``): the same in every time zone. */
+  function formatDate(value: string) {
+    const options = { dateStyle: 'medium', timeZone: 'UTC' } as const
+    return new Intl.DateTimeFormat(i18n.global.locale.value, options).format(new Date(value))
+  }
+
+  /** Days from today, in the configured time zone, until such a date; negative if it is past. */
+  function daysUntil(value: string) {
+    const today = (timeZone?: string) => {
+      const options = { year: 'numeric', month: 'numeric', day: 'numeric', timeZone } as const
+      const parts = new Intl.DateTimeFormat('en-US', options).formatToParts(new Date())
+      const part = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+      return Date.UTC(part('year'), part('month') - 1, part('day'))
+    }
+    let from: number
+    try {
+      from = today(general.value?.timezone ?? undefined)
+    } catch {
+      from = today('UTC') // this browser does not know the time zone
+    }
+    return Math.round((Date.parse(value) - from) / 86_400_000)
+  }
+
+  return { general, apply, load, formatDateTime, formatDate, daysUntil }
 })

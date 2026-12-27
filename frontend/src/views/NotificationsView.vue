@@ -39,6 +39,7 @@ type Event = Channel['events'][number]
 const EVENTS: { value: Event; label: MessageKey }[] = [
   { value: 'certificate.failed', label: 'notifications.eventFailed' },
   { value: 'certificate.issued', label: 'notifications.eventIssued' },
+  { value: 'secret_manager.expiring', label: 'notifications.eventExpiring' },
 ]
 const EXAMPLES = [
   ['Discord', 'discord://webhook_id/webhook_token'],
@@ -69,7 +70,7 @@ const error = ref('')
 const emptyForm = () => ({
   name: '',
   url: '',
-  events: ['certificate.failed'] as Event[],
+  events: ['certificate.failed', 'secret_manager.expiring'] as Event[],
   enabled: true,
 })
 const form = ref(emptyForm())

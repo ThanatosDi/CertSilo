@@ -2,7 +2,6 @@
 
 ## 晚點實作
 
-- [ ] Proton Pass PAT 到期提醒：PAT 有強制期限（最長 1 年），到期前通知更新
 - [ ] Deploy hooks（暫緩）：簽發或續期後，以 SSH 把憑證送到目標主機並 reload 服務
   - 底線：CertSilo 不能取得目標主機的 root、shell、任意命令或 Docker socket；固定 host key；新增目標需輸入密碼與兩步驟驗證碼
   - 傾向的做法：OpenSSH 內建的 `internal-sftp`，目標主機不需要自訂腳本。只允許在固定目錄更換一個檔案（憑證與私鑰合併的 PEM），寫入暫存檔後以 `posix-rename` 取代，再以 TLS 連線比對指紋，確認已生效

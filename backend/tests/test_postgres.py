@@ -306,3 +306,34 @@ def test_existing_users_become_administrators_and_restricted_ones_lose_access(
             assert dict(map(tuple, rows)) == {"old": True, "new": False}
     finally:
         engine.dispose()
+
+
+def test_existing_channels_get_expiry_reminders(empty_url, monkeypatch):
+    monkeypatch.setenv("CERTSILO_DATABASE_URL", empty_url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    command.upgrade(cfg, "a7b9c1d3e5f6")
+    engine = create_engine(empty_url)
+    insert = text(
+        "INSERT INTO notification_channels (id, name, service, url_ciphertext, events, enabled)"
+        " VALUES (:id, :name, 'JSON', 'x', :events, true)"
+    )
+
+    def _channels():
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT name, events, enabled FROM notification_channels"))
+            return {name: (events, enabled) for name, events, enabled in rows}
+
+    try:
+        with engine.begin() as conn:
+            events = '["certificate.failed"]'
+            conn.execute(insert, {"id": uuid.uuid4(), "name": "old", "events": events})
+        command.upgrade(cfg, "b8d0e2f4a6c7")
+        assert _channels() == {"old": (["certificate.failed", "secret_manager.expiring"], True)}
+        with engine.begin() as conn:
+            events = '["secret_manager.expiring"]'
+            conn.execute(insert, {"id": uuid.uuid4(), "name": "new", "events": events})
+        command.downgrade(cfg, "a7b9c1d3e5f6")
+        assert _channels() == {"old": (["certificate.failed"], True), "new": ([], False)}
+    finally:
+        engine.dispose()

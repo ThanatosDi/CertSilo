@@ -29,6 +29,7 @@ from certsilo.models import (
     CertificateStatus,
     DnsProvider,
     NotificationChannel,
+    SecretManager,
 )
 from certsilo.notifications import (
     Event,
@@ -36,9 +37,12 @@ from certsilo.notifications import (
     NotificationError,
     certificate_message,
     decrypt_url,
+    expiry_message,
+    expiry_reminder,
     send,
 )
 from certsilo.secrets.base import SecretBackendError
+from certsilo.secrets.registry import get_backend_class
 from certsilo.secrets.resolver import resolve_dns_env
 from certsilo.worker.celery_app import celery_app
 from certsilo.worker.lock import issuance_lock
@@ -72,22 +76,24 @@ def _notify(session, event: Event, cert_id: uuid.UUID) -> None:
             return
         # Written now: the certificate may have changed by the time of a retry.
         title, body = certificate_message(event, cert, load_general_settings(session))
-        channels = session.scalars(
-            select(NotificationChannel).where(NotificationChannel.enabled.is_(True))
-        ).all()
-        channel_ids = [str(channel.id) for channel in channels if event in channel.events]
+        _queue(session, event, title, body)
     except Exception:
         log.exception("could not prepare notifications for certificate %s", cert_id)
-        return
-    for channel_id in channel_ids:
+
+
+def _queue(session, event: Event, title: str, body: str) -> int:
+    """One task per subscribed channel. Returns how many were queued."""
+    channels = session.scalars(
+        select(NotificationChannel).where(NotificationChannel.enabled.is_(True))
+    ).all()
+    queued = 0
+    for channel_id in [str(channel.id) for channel in channels if event in channel.events]:
         try:
             send_notification.delay(channel_id, event.value, title, body)
+            queued += 1
         except Exception:
-            log.exception(
-                "could not queue the notification for certificate %s, channel %s",
-                cert_id,
-                channel_id,
-            )
+            log.exception("could not queue notification %r, channel %s", title, channel_id)
+    return queued
 
 
 def _exists(session, cert_id: uuid.UUID) -> bool:
@@ -311,6 +317,45 @@ def scan_renewals() -> int:
         obtain_certificate.delay(str(cert_id))
     log.info("scan_renewals queued %d certificates", len(ids))
     return len(ids)
+
+
+def _type_name(type_: str) -> str:
+    try:
+        return get_backend_class(type_).display_name
+    except ValueError:  # no longer supported
+        return type_
+
+
+@celery_app.task(name="certsilo.worker.tasks.remind_expiring_secret_managers")
+def remind_expiring_secret_managers() -> int:
+    """Notify once per reminder. One missed while the worker was down is sent at the next run."""
+    reminded = 0
+    with SessionLocal() as session:
+        general = load_general_settings(session)
+        today = datetime.now(general.tzinfo).date()
+        managers = session.scalars(
+            select(SecretManager).where(
+                SecretManager.enabled.is_(True), SecretManager.expires_on.is_not(None)
+            )
+        ).all()
+        for manager in managers:
+            days, last = expiry_reminder(manager.expires_on, today), manager.expiry_notified_days
+            if days is None or (last is not None and days >= last):
+                continue
+            title, body = expiry_message(manager, _type_name(manager.type), today, general)
+            if not _queue(session, Event.SECRET_MANAGER_EXPIRING, title, body):
+                continue  # nobody was told: try again tomorrow
+            # Not if the date was changed meanwhile: that one needs its own reminders.
+            session.execute(
+                update(SecretManager)
+                .where(
+                    SecretManager.id == manager.id, SecretManager.expires_on == manager.expires_on
+                )
+                .values(expiry_notified_days=days)
+            )
+            session.commit()
+            reminded += 1
+    return reminded
 
 
 @celery_app.task(name="certsilo.worker.tasks.purge_audit_logs")

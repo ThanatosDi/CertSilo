@@ -71,6 +71,40 @@ def test_replace_token(ctx):
     assert log.detail == {"name": "pp", "changed": ["credentials"]}
 
 
+def test_expiry_date(ctx):
+    url = _create(ctx, "pp", "proton_pass", personal_access_token=PAT)
+    manager = ctx.session.get(SecretManager, uuid.UUID(url.rsplit("/", 1)[1]))
+
+    def _patch(**body):
+        manager.expiry_notified_days = 7
+        response = ctx.client.patch(url, json=body)
+        assert response.status_code == 200, response.text
+        log = ctx.session.scalars(
+            select(AuditLog).where(AuditLog.action == "secret_manager.update")
+        ).all()[-1]
+        return response.json()["expires_on"], manager.expiry_notified_days, log.detail["changed"]
+
+    credentials = {"personal_access_token": PAT}
+    assert _patch(expires_on="2027-01-31") == ("2027-01-31", None, ["expires_on"])
+    assert _patch(name="new") == ("2027-01-31", 7, ["name"])
+    assert _patch(expires_on="2027-01-31") == ("2027-01-31", 7, [])
+    assert _patch(credentials=credentials, expires_on="2028-01-31") == (
+        "2028-01-31",
+        None,
+        ["credentials", "expires_on"],
+    )
+    # The date belonged to the replaced credentials.
+    assert _patch(credentials=credentials) == (None, None, ["credentials", "expires_on"])
+    _patch(expires_on="2027-01-31")
+    assert _patch(expires_on=None) == (None, None, ["expires_on"])
+
+
+def test_create_with_expiry_date(ctx):
+    body = {"name": "pp", "type": "proton_pass", "credentials": {"personal_access_token": PAT}}
+    response = ctx.client.post("/api/secret-managers", json={**body, "expires_on": "2027-01-31"})
+    assert response.json()["expires_on"] == "2027-01-31"
+
+
 def test_rename_and_disable_keep_credentials(ctx):
     url = _create(ctx, access_token="old", **EU)
     response = ctx.client.patch(url, json={"name": "new", "enabled": False})
