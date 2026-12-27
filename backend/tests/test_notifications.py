@@ -526,3 +526,21 @@ def test_reminder_uses_the_configured_time_zone(ctx, hook, expiring):
     store_general_settings(ctx.session, GeneralSettings(timezone="Asia/Taipei"))
     ctx.session.commit()
     assert len(expiring.run(evening)) == 1
+
+
+def test_date_changed_while_reminding(ctx, hook, expiring, monkeypatch):
+    """The reminder for the previous date does not count for the new one."""
+    _create(ctx, hook.url, events=[EXPIRING])
+
+    def _change_date(*_args):
+        with ctx.factory() as session:
+            manager = session.get(SecretManager, expiring.manager.id)
+            manager.expires_on = date(2027, 2, 1)
+            session.commit()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tasks.send_notification, "delay", _change_date)
+        expiring.run(_day(24))
+    assert expiring.manager.expires_on == date(2027, 2, 1)
+    assert expiring.manager.expiry_notified_days is None
+    assert len(expiring.run(_day(25))) == 1
