@@ -60,7 +60,10 @@ def ctx(monkeypatch, tmp_path):
         {
             get_session: lambda: session,
             get_settings: lambda: SimpleNamespace(
-                lego_bin="lego", lego_path=tmp_path, lego_timeout_seconds=600
+                lego_bin="lego",
+                lego_path=tmp_path,
+                lego_timeout_seconds=600,
+                outbound_allow_hosts=["ca.example.com"],
             ),
             get_cipher: lambda: SimpleNamespace(encrypt=lambda value, _context: f"enc({value})"),
             require_user: lambda: SimpleNamespace(role="admin"),
@@ -145,6 +148,10 @@ def test_invalid_input(ctx, changes):
         ({"server": "zerossl", "eab_kid": "kid", "eab_hmac": "secret"}, 201),
         ({"server": "http://ca.example.com/directory"}, 422),
         ({"server": "--tls-skip-verify"}, 422),
+        ({"server": "unknown"}, 422),
+        ({"server": "https://127.0.0.1/directory"}, 422),
+        ({"server": "https://169.254.169.254/latest"}, 422),
+        ({"server": "https://me@ca.example.com/directory"}, 422),
         ({"eab_kid": "kid"}, 422),
         ({"eab_hmac": "secret"}, 422),
     ],
@@ -152,6 +159,13 @@ def test_invalid_input(ctx, changes):
 def test_acme_account(ctx, changes, code):
     response = ctx.client.post("/api/acme-accounts", json={"email": "a@example.com", **changes})
     assert response.status_code == code
+
+
+def test_custom_ca_needs_an_administrator(ctx):
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="operator")
+    for server, code in (("https://ca.example.com/directory", 403), ("zerossl", 201)):
+        body = {"email": "a@example.com", "server": server}
+        assert ctx.client.post("/api/acme-accounts", json=body).status_code == code
 
 
 def test_dry_run_first_then_issue(ctx):

@@ -10,6 +10,9 @@ import {
 } from '@/components/ui/select'
 import { t } from '@/i18n'
 import { type AccountForm, CUSTOM_SERVER, SERVERS, usesEab } from '@/lib/acme'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 /** Edited in place. */
 const form = defineModel<AccountForm>({ required: true })
@@ -30,7 +33,9 @@ const form = defineModel<AccountForm>({ required: true })
             <SelectItem v-for="s in SERVERS" :key="s.value" :value="s.value">
               {{ s.label }}
             </SelectItem>
-            <SelectItem :value="CUSTOM_SERVER">{{ t('acme.customServer') }}</SelectItem>
+            <SelectItem v-if="auth.can('admin')" :value="CUSTOM_SERVER">
+              {{ t('acme.customServer') }}
+            </SelectItem>
           </SelectContent>
         </Select>
       </div>

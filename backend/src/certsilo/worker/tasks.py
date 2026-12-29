@@ -17,6 +17,7 @@ from certsilo.lego.providers import InvalidProviderConfig, ProviderListError, ch
 from certsilo.lego.runner import (
     LegoRunRequest,
     certificate_file,
+    check_ca,
     issued_key_type,
     read_not_after,
     remove_certificate_files,
@@ -44,6 +45,7 @@ from certsilo.notifications import (
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.registry import get_backend_class
 from certsilo.secrets.resolver import resolve_dns_env
+from certsilo.url_guard import BlockedUrlError
 from certsilo.worker.celery_app import celery_app
 from certsilo.worker.lock import issuance_lock
 
@@ -139,9 +141,19 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             return "failed"
 
         try:
+            check_ca(settings, account.server)
             dns_env = _dns_env(settings, cipher, cert.dns_provider)
-        except (InvalidProviderConfig, ProviderListError, SecretBackendError) as exc:
-            prefix = "secret" if isinstance(exc, SecretBackendError) else "DNS provider"
+        except (
+            BlockedUrlError,
+            InvalidProviderConfig,
+            ProviderListError,
+            SecretBackendError,
+        ) as exc:
+            prefix = "DNS provider"
+            if isinstance(exc, BlockedUrlError):
+                prefix = "ACME server"
+            elif isinstance(exc, SecretBackendError):
+                prefix = "secret"
             cert.status, cert.last_error = CertificateStatus.FAILED, f"{prefix}: {exc}"
             _audit_issue(session, cert, force, cert.last_error)
             session.commit()

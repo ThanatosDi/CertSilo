@@ -100,3 +100,25 @@ def test_unusable_forwarded_allow_ips(monkeypatch, value):
     monkeypatch.setenv("CERTSILO_FORWARDED_ALLOW_IPS", value)
     with pytest.raises(ValidationError, match="forwarded_allow_ips"):
         Settings()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", []),
+        ("Step-CA.internal, 127.0.0.1/8,", ["step-ca.internal", "127.0.0.0/8"]),
+        ('["192.168.1.20", "fd00::/8"]', ["192.168.1.20/32", "fd00::/8"]),
+    ],
+)
+def test_outbound_allow_hosts(monkeypatch, value, expected):
+    monkeypatch.setenv("CERTSILO_OUTBOUND_ALLOW_HOSTS", value)
+    assert Settings().outbound_allow_hosts == expected
+
+
+@pytest.mark.parametrize(
+    "value", ["*", "https://ca.internal", "ca.internal:443", "[broken", "[1]", '{"a": 1}']
+)
+def test_unusable_outbound_allow_hosts(monkeypatch, value):
+    monkeypatch.setenv("CERTSILO_OUTBOUND_ALLOW_HOSTS", value)
+    with pytest.raises(ValidationError, match="outbound_allow_hosts"):
+        Settings()

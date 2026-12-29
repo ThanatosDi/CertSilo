@@ -6,16 +6,18 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
-from certsilo.api.deps import AuditDep, CipherDep, SessionDep, SettingsDep
+from certsilo.api.deps import AuditDep, CipherDep, CurrentUser, SessionDep, SettingsDep
 from certsilo.config import Settings
 from certsilo.crypto import context_for
 from certsilo.lego.runner import (
+    CA_SHORTCODES,
     account_path,
     certificate_file,
+    check_ca,
     remove_certificate_files_everywhere,
     revoke_with_lego,
 )
-from certsilo.models import AcmeAccount, Certificate, CertificateStatus, DnsProvider
+from certsilo.models import AcmeAccount, Certificate, CertificateStatus, DnsProvider, Role
 from certsilo.schemas import (
     REVOCATION_REASONS,
     AcmeAccountCreate,
@@ -25,6 +27,7 @@ from certsilo.schemas import (
     CertificateRevoke,
     CertificateUpdate,
 )
+from certsilo.url_guard import BlockedUrlError
 from certsilo.worker.lock import issuance_lock
 from certsilo.worker.tasks import PROVIDER_DELETED, dry_run_certificate, obtain_certificate
 
@@ -34,6 +37,13 @@ router = APIRouter(tags=["certificates"])
 ISSUING = "issuance is in progress; try again when it has finished"
 
 
+def _check_ca(settings: Settings, server: str) -> None:
+    try:
+        check_ca(settings, server)
+    except BlockedUrlError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"ACME server: {exc}") from exc
+
+
 @router.get("/acme-accounts", response_model=list[AcmeAccountOut])
 def list_accounts(session: SessionDep):
     return session.scalars(select(AcmeAccount).order_by(AcmeAccount.email)).all()
@@ -41,8 +51,22 @@ def list_accounts(session: SessionDep):
 
 @router.post("/acme-accounts", response_model=AcmeAccountOut, status_code=201)
 def create_account(
-    body: AcmeAccountCreate, session: SessionDep, cipher: CipherDep, audit: AuditDep
+    body: AcmeAccountCreate,
+    session: SessionDep,
+    user: CurrentUser,
+    cipher: CipherDep,
+    settings: SettingsDep,
+    audit: AuditDep,
 ):
+    """Only administrators may use another CA than the known ones: this server connects to it."""
+    if body.server not in CA_SHORTCODES:
+        if "://" not in body.server:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown CA")
+        if not Role(user.role).includes(Role.ADMIN):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "only administrators can use a custom CA"
+            )
+        _check_ca(settings, body.server)
     account_id = uuid.uuid4()
     account = AcmeAccount(
         id=account_id,
@@ -269,6 +293,7 @@ def revoke_certificate(
         account = _issuing_account(session, settings, cert)
         if account is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "there is no issued certificate")
+        _check_ca(settings, account.server)  # it may be older than this check
         session.commit()  # no open transaction while waiting for the CA
 
         result = revoke_with_lego(

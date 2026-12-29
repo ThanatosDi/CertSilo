@@ -81,6 +81,8 @@ services:
       # IP addresses / CIDR ranges of the TLS proxy (no `*`), needed to see the real client IP. For
       # a proxy on this host that is the gateway of the Docker network, not 127.0.0.1.
       CERTSILO_FORWARDED_ALLOW_IPS: ${CERTSILO_FORWARDED_ALLOW_IPS:-}
+      # Internal servers that CertSilo may contact, e.g. 192.168.1.20,step-ca.internal
+      CERTSILO_OUTBOUND_ALLOW_HOSTS: ${CERTSILO_OUTBOUND_ALLOW_HOSTS:-}
     # Do not also set these as environment variables: those win over the files.
     secrets:
       - source: encryption_key

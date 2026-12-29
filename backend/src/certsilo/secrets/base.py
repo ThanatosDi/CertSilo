@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from typing import Any, ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +72,13 @@ class ExternalSecretBackend(ABC):
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ExternalSecretBackend:
-        return cls(cls.Credentials.model_validate(data))
+        """Raise ``SecretBackendError`` if they are not accepted (any more)."""
+        try:
+            return cls(cls.Credentials.model_validate(data))
+        except ValidationError as exc:
+            # Without the input, which may be a secret.
+            reasons = (f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+            raise SecretBackendError(f"{cls.display_name}: {'; '.join(reasons)}") from None
 
     @classmethod
     def is_available(cls) -> bool:
