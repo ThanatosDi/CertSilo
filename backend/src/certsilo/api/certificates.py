@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["certificates"])
 
 ISSUING = "issuance is in progress; try again when it has finished"
+NOT_QUEUED = "could not queue the issuance; it is retried by the daily scan"
 
 
 def _check_ca(settings: Settings, server: str) -> None:
@@ -115,11 +116,14 @@ def delete_account(
         target_id=account_id,
         detail={"email": account.email, "server": account.server},
     )
-    session.flush()
-    directory = account_path(settings, str(account_id))
-    if directory.exists():
-        shutil.rmtree(directory)
     session.commit()
+    # Only now: if the commit failed, the account would still exist, but without its key.
+    directory = account_path(settings, str(account_id))
+    try:
+        if directory.exists():
+            shutil.rmtree(directory)
+    except OSError:
+        log.warning("could not delete the files of ACME account %s", account_id, exc_info=True)
 
 
 @router.get("/certificates", response_model=list[CertificateOut])
@@ -227,15 +231,20 @@ def update_certificate(
         )
         session.commit()
     if reissue:  # after the lock is released, or the task could be skipped
-        try:
-            obtain_certificate.delay(str(cert_id))
-        except Exception:  # Celery raises different types, depending on what is unreachable
-            # The daily scan retries failed certificates, but not pending ones.
-            log.exception("could not queue the issuance of certificate %s", cert_id)
-            cert.status = CertificateStatus.FAILED
-            cert.last_error = "could not queue the issuance; it is retried by the daily scan"
-            session.commit()
+        _queue_issuance(session, cert)
     return cert
+
+
+def _queue_issuance(session: SessionDep, cert: Certificate, *, force: bool = False) -> str | None:
+    """The task id; None if it could not be queued, which is saved as a failed issuance."""
+    try:
+        return obtain_certificate.delay(str(cert.id), force=force).id
+    except Exception:  # Celery raises different types, depending on what is unreachable
+        # The daily scan retries failed certificates, but not pending ones.
+        log.exception("could not queue the issuance of certificate %s", cert.id)
+        cert.status, cert.last_error = CertificateStatus.FAILED, NOT_QUEUED
+        session.commit()
+        return None
 
 
 @router.delete("/certificates/{cert_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -243,22 +252,28 @@ def delete_certificate(
     cert_id: uuid.UUID, session: SessionDep, settings: SettingsDep, audit: AuditDep
 ):
     """Delete the certificate and its private key from CertSilo. It is not revoked."""
-    cert = session.get(Certificate, cert_id)
-    if cert is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
-    if _is_running(cert, settings):
-        raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
-    session.delete(cert)
-    audit.record(
-        "certificate.delete",
-        target_type="certificate",
-        target_id=cert_id,
-        detail={"name": cert.name, "domains": cert.domains},
-    )
-    session.flush()
-    # Also needed for correctness: lego would reuse old files for a new one of the same name.
-    remove_certificate_files_everywhere(settings, cert.name)
-    session.commit()
+    # A renewal keeps the status of the certificate, so only the lock shows that one is running.
+    with issuance_lock(session.get_bind(), cert_id) as locked:
+        cert = session.get(Certificate, cert_id)
+        if cert is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+        if not locked or _is_running(cert, settings):
+            raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
+        name = cert.name
+        session.delete(cert)
+        audit.record(
+            "certificate.delete",
+            target_type="certificate",
+            target_id=cert_id,
+            detail={"name": name, "domains": cert.domains},
+        )
+        session.commit()
+        # Only now: if the commit failed, the certificate would still exist, but without its key.
+        # Also needed for correctness: lego would reuse old files for a new one of the same name.
+        try:
+            remove_certificate_files_everywhere(settings, name)
+        except OSError:
+            log.warning("could not delete the files of certificate %r", name, exc_info=True)
 
 
 def _issuing_account(session: SessionDep, settings: Settings, cert: Certificate):
@@ -348,9 +363,10 @@ def _renewable(session: SessionDep, cert_id: uuid.UUID) -> Certificate:
 
 
 @router.post("/certificates/{cert_id}/dry-run", status_code=status.HTTP_202_ACCEPTED)
-def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
+def dry_run(cert_id: uuid.UUID, session: SessionDep, settings: SettingsDep, audit: AuditDep):
     """Test the DNS-01 flow against the Let's Encrypt staging CA. The result is discarded."""
     cert = _renewable(session, cert_id)
+    _start(session, settings, cert)
     cert.dry_run_status, cert.dry_run_error = "pending", None
     audit.record(
         "certificate.dry_run_request",
@@ -360,6 +376,15 @@ def dry_run(cert_id: uuid.UUID, session: SessionDep, audit: AuditDep):
     )
     session.commit()
     return {"task_id": dry_run_certificate.delay(str(cert_id)).id}
+
+
+def _start(session: SessionDep, settings: Settings, cert: Certificate) -> None:
+    """Refuse if a task is working on it. Until the commit, simultaneous requests wait here."""
+    session.refresh(cert, with_for_update=True)
+    if _is_running(cert, settings):
+        raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
+    # Even if the status does not change, e.g. because the previous task was lost.
+    cert.updated_at = datetime.now(UTC)
 
 
 def _reset_revoked(session: SessionDep, settings: Settings, cert: Certificate) -> None:
@@ -397,15 +422,19 @@ def renew_certificate(
     cert = _renewable(session, cert_id)
     if cert.status == CertificateStatus.REVOKED:
         _reset_revoked(session, settings, cert)
-    elif cert.status == CertificateStatus.DRAFT:
-        cert.status = CertificateStatus.PENDING
+    else:
+        _start(session, settings, cert)
+        cert.status = CertificateStatus.PENDING  # not_after stays: the current one is still used
         session.commit()  # before the task starts, so it cannot overwrite the task's result
-    task = obtain_certificate.delay(str(cert_id), force=force)
+    task_id = _queue_issuance(session, cert, force=force)
     audit.record(
         "certificate.renew_request",
         target_type="certificate",
         target_id=cert_id,
-        detail={"force": force, "task_id": task.id},
+        success=task_id is not None,
+        detail={"force": force, "task_id": task_id},
     )
     session.commit()
-    return {"task_id": task.id}
+    if task_id is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NOT_QUEUED)
+    return {"task_id": task_id}

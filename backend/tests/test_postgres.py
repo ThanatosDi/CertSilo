@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import cycle
 from threading import Barrier
+from types import SimpleNamespace
 
 import pyotp
 import pytest
@@ -31,7 +32,17 @@ from certsilo.crypto import Cipher, KdfParams, get_cipher
 from certsilo.db import get_session
 from certsilo.main import app
 from certsilo.migrate import MIGRATIONS_DIR, upgrade_db
-from certsilo.models import AuditLog, Base, RecoveryCode, Role, User
+from certsilo.models import (
+    AcmeAccount,
+    AuditLog,
+    Base,
+    Certificate,
+    CertificateStatus,
+    DnsProvider,
+    RecoveryCode,
+    Role,
+    User,
+)
 from certsilo.worker.lock import issuance_lock
 
 SERVER_URL = os.environ.get("CERTSILO_TEST_POSTGRES_URL")
@@ -303,6 +314,44 @@ def test_a_passkey_response_signs_in_once(client):
     body = {"credential": device.get(options)}
     codes = post_at_once(f"{passkeys}/login", body, dict(browser.cookies))
     assert codes == {200: 1, 401: PARALLEL - 1}
+
+
+def test_wrong_passkeys_do_not_pass_the_limit(client, db, settings):
+    settings.login_max_failures = 3
+    body = {"name": "x", "credential": {"id": "nope"}}
+    codes = post_at_once("/api/auth/passkeys", body, dict(client.cookies))
+    assert codes == {400: 3, 429: PARALLEL - 3}
+
+
+# --- certificates --------------------------------------------------------------------
+
+
+def test_simultaneous_renewals_queue_one_task(client, db, monkeypatch):
+    queued = []
+    monkeypatch.setattr(
+        "certsilo.api.certificates.obtain_certificate.delay",
+        lambda *args, **_kwargs: queued.append(args) or SimpleNamespace(id="t"),
+    )
+    with db() as s:
+        account = AcmeAccount(id=uuid.uuid4(), email="a@example.com", server="letsencrypt")
+        provider = DnsProvider(id=uuid.uuid4(), name="cf", lego_provider="cloudflare", fields={})
+        s.add_all([account, provider])
+        s.flush()
+        cert = Certificate(
+            id=uuid.uuid4(),
+            name="example.com",
+            domains=["example.com"],
+            key_type="EC384",
+            acme_account_id=account.id,
+            dns_provider_id=provider.id,
+            status=CertificateStatus.VALID,
+        )
+        s.add(cert)
+        s.commit()
+        url = f"/api/certificates/{cert.id}"
+    codes = post_at_once(f"{url}/renew", {}, dict(client.cookies))
+    assert codes == {202: 1, 409: PARALLEL - 1}
+    assert len(queued) == 1
 
 
 # --- users -------------------------------------------------------------------------

@@ -921,6 +921,16 @@ def test_passkey_login_needs_its_own_fresh_challenge(client, user, db, public_ur
     assert reasons(db) == ["no valid challenge", "no valid challenge", "challenge expired"]
 
 
+def test_rejected_passkeys_are_limited(client, user, db, public_url):
+    login(client)
+    body = {"name": "x", "credential": {"id": "nope"}}
+    codes = [client.post(PASSKEYS, json=body).status_code for _ in range(5)]
+    assert codes == [400] * 3 + [429] * 2
+    assert (
+        client.post(f"{PASSKEYS}/options", json={"current_password": PASSWORD}).status_code == 429
+    )
+
+
 def test_cloned_passkey_is_noticed(client, user, public_url):
     login(client)
     device = add_passkey(client, Authenticator(ORIGIN, counter=True))

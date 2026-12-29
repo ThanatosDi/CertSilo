@@ -84,6 +84,9 @@ class Settings(DatabaseSettings):
     # host names, IP addresses and CIDR ranges, separated by commas or as a JSON list.
     outbound_allow_hosts: Annotated[list[str], NoDecode] = []
 
+    # /docs, /redoc and /openapi.json: the structure of the API, readable without a login.
+    enable_docs: bool = False
+
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
     # index.html. Leave unset in local dev, where Vite serves the frontend.
     static_dir: Path | None = None
