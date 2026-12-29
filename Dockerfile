@@ -28,6 +28,15 @@ RUN set -eux; \
     tar -xzf "$f" lego; \
     install -m 0755 lego /usr/local/bin/lego
 
+# ---- version number ----
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS version
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+# Set for releases; otherwise derived from the git repository, if there is one.
+ARG CERTSILO_VERSION=
+RUN --mount=type=bind,target=/repo \
+    cd /repo && echo "${CERTSILO_VERSION:-$(sh scripts/version.sh)}" > /VERSION
+
 # ---- app ----
 FROM python:3.13-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
@@ -51,6 +60,8 @@ RUN useradd --system --uid 10001 certsilo \
     && mkdir -p /data/lego /data/proton-pass \
     && chown -R certsilo /data \
     && chmod 0700 /data/lego /data/proton-pass
+# Last, because it changes with every commit.
+COPY --from=version /VERSION /app/VERSION
 USER certsilo
 EXPOSE 8000
 # Behind a TLS-terminating proxy, set CERTSILO_FORWARDED_ALLOW_IPS to its address.

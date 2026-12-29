@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter
 
 from certsilo.api.deps import SettingsDep
-from certsilo.schemas import SystemComponent, SystemOverview
+from certsilo.schemas import AppVersion, SystemComponent, SystemOverview
 from certsilo.secrets.registry import all_backend_classes
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -64,6 +64,15 @@ def _package(id_: str, name: str, distribution: str) -> SystemComponent:
         return SystemComponent(id=id_, name=name, status="ok", version=version(distribution))
     except PackageNotFoundError:
         return SystemComponent(id=id_, name=name, status="missing", version=None)
+
+
+@router.get("/version", response_model=AppVersion)
+def get_app_version(settings: SettingsDep):
+    """Separate from the overview, which is slow: it runs every binary."""
+    try:
+        return AppVersion(version=settings.version_file.read_text().strip() or None)
+    except OSError:
+        return AppVersion(version=None)
 
 
 @router.get("", response_model=SystemOverview)

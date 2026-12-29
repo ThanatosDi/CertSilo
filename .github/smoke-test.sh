@@ -33,6 +33,7 @@ curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="app">'
 echo "user-$marker" |
   "${compose[@]}" exec -T certsilo certsilo user create smoke --password-stdin
 "${compose[@]}" exec -T certsilo lego --version
+"${compose[@]}" exec -T certsilo grep . /app/VERSION
 
 # The worker starts after the API: give it some time.
 for _ in $(seq 10); do

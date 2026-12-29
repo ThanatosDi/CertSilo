@@ -36,6 +36,23 @@ def overview(tmp_path):
 
 def test_requires_login():
     assert TestClient(app).get("/api/system").status_code == 401
+    assert TestClient(app).get("/api/system/version").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"), [("feat/x+1a2b3c4\n", "feat/x+1a2b3c4"), ("\n", None), (None, None)]
+)
+def test_app_version(tmp_path, content, expected):
+    path = tmp_path / "VERSION"
+    if content is not None:
+        path.write_text(content)
+    settings = Settings(encryption_key="x" * 16, version_file=path)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="viewer")
+    try:
+        assert TestClient(app).get("/api/system/version").json() == {"version": expected}
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_versions(overview, tmp_path):
