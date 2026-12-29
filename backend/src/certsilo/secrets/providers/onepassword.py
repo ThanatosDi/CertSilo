@@ -13,6 +13,7 @@ from certsilo.secrets.base import (
     InvalidSecretRef,
     SecretBackendError,
     SecretResolveError,
+    failure,
 )
 from certsilo.secrets.registry import register
 
@@ -34,14 +35,21 @@ class OnePasswordBackend(ExternalSecretBackend):
     Credentials = OnePasswordCredentials
     required_modules = ("onepassword",)
 
+    def _failure(self, what: str, exc: Exception) -> str:
+        token = self.credentials.service_account_token.get_secret_value()
+        return failure(what, exc, [token, token.removeprefix("ops_")])
+
     async def _client(self):
         from onepassword.client import Client
 
-        return await Client.authenticate(
-            auth=self.credentials.service_account_token.get_secret_value(),
-            integration_name=INTEGRATION_NAME,
-            integration_version=INTEGRATION_VERSION,
-        )
+        try:
+            return await Client.authenticate(
+                auth=self.credentials.service_account_token.get_secret_value(),
+                integration_name=INTEGRATION_NAME,
+                integration_version=INTEGRATION_VERSION,
+            )
+        except Exception as exc:
+            raise SecretBackendError(self._failure("1Password login failed", exc)) from exc
 
     def validate_ref(self, ref: str) -> None:
         # op://vault/item/[section/]field
@@ -57,21 +65,24 @@ class OnePasswordBackend(ExternalSecretBackend):
 
         async def run():
             client = await self._client()
-            return {name: await client.secrets.resolve(ref) for name, ref in refs.items()}
+            out = {}
+            for name, ref in refs.items():
+                try:
+                    out[name] = await client.secrets.resolve(ref)
+                except Exception as exc:
+                    what = f"1Password: cannot read {ref}"
+                    raise SecretResolveError(self._failure(what, exc)) from exc
+            return out
 
-        try:
-            return asyncio.run(run())
-        except SecretBackendError:
-            raise
-        except Exception as exc:
-            raise SecretResolveError(f"1Password: {type(exc).__name__}: {exc}") from exc
+        return asyncio.run(run())
 
     def health_check(self) -> None:
         async def run():
             client = await self._client()
-            await client.vaults.list()
+            try:
+                await client.vaults.list()
+            except Exception as exc:
+                what = "1Password: cannot list the vaults"
+                raise SecretBackendError(self._failure(what, exc)) from exc
 
-        try:
-            asyncio.run(run())
-        except Exception as exc:
-            raise SecretBackendError(f"1Password: {type(exc).__name__}: {exc}") from exc
+        asyncio.run(run())

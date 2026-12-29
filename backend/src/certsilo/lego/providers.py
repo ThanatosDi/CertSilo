@@ -22,6 +22,15 @@ EXCLUDED = {"manual", "exec"}
 
 _CODES_RE = re.compile(r"^Supported DNS providers:\s*\n\s*(.+)$", re.MULTILINE)
 _NAME_RE = re.compile(r"^Configuration for (.+)\.\s*$", re.MULTILINE)
+# Variables that make lego read a file of this server, e.g. the private key of an ACME account, or
+# write one. A user who may edit DNS providers must not choose that path.
+_FILE_VAR_RE = re.compile(
+    r"(^|_)(FILE|PATH|DIR|CERT|CACERT|CERTIFICATE|CA_BUNDLE|LOCATION|EDGERC)$"
+    r"|^(OS_KEY|KUBECONFIG)$",
+    re.IGNORECASE,
+)
+# Match, but hold the certificate itself (checked in the source of lego 5.10).
+_NOT_FILE_VARS = {"REGRU_TLS_CERT"}
 # Only real variable names: gcloud also lists "Application Default Credentials".
 _VAR_RE = re.compile(r'^\s+- "([A-Za-z_][A-Za-z0-9_]*)":[ \t]*(.*)$')
 
@@ -62,6 +71,10 @@ def _dnshelp(lego_bin: str, *args: str) -> str:
         raise ProviderListError(f"cannot run {lego_bin} dnshelp") from exc
 
 
+def reads_file(name: str) -> bool:
+    return name not in _NOT_FILE_VARS and _FILE_VAR_RE.search(name) is not None
+
+
 def parse_provider(code: str, text: str) -> LegoProvider:
     """Parse ``lego dnshelp -c <code>``. lego does not say which credentials are required."""
     name = _NAME_RE.search(text)
@@ -73,8 +86,7 @@ def parse_provider(code: str, text: str) -> LegoProvider:
         elif (
             current is not None
             and (match := _VAR_RE.match(line))
-            # *_FILE makes lego read a local file, e.g. a private key, and use its content.
-            and not match.group(1).upper().endswith("_FILE")
+            and not reads_file(match.group(1))
         ):
             current.append(EnvVar(match.group(1), match.group(2).strip()))
     credentials, options = sections.values()

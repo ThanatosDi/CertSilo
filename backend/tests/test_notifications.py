@@ -234,6 +234,26 @@ def test_redact_basic_auth_and_ordinary_text():
     assert notifications._redact("abcdef, error=500", url) == "abcdef, error=500"
 
 
+@pytest.mark.parametrize(
+    ("url", "userinfo"),
+    [
+        ("json://user:pw@host?to=a@b", b"user:pw"),
+        ("json://user:pw@host/path/a@b", b"user:pw"),
+        ("json://user%40corp:p%40w@host/", b"user@corp:p@w"),
+        ("json://host?to=a@b", None),
+        ("json://host/a@b", None),
+    ],
+)
+def test_redact_uses_the_real_user_name(url, userinfo):
+    """An @ later in the URL is not the end of the user name and password."""
+    if userinfo:
+        value = base64.b64encode(userinfo).decode()
+        assert notifications._redact(f"Basic {value}", url) == "Basic ***"
+    else:
+        value = base64.b64encode(url.partition("://")[2].rpartition("@")[0].encode()).decode()
+        assert notifications._redact(f"Basic {value}", url) == f"Basic {value}"
+
+
 def test_local_files_cannot_be_read(tmp_path):
     file = tmp_path / "account.json"
     file.write_text('{"content": "private"}')

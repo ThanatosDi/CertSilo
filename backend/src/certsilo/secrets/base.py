@@ -35,6 +35,12 @@ def log_failure(what: str, reason: str, secrets: Iterable[str]) -> None:
     log.warning("%s: %s", what, reason.strip()[-_MAX_LOGGED:])
 
 
+def failure(what: str, exc: Exception, secrets: Iterable[str]) -> str:
+    """Message for the user with only the type of the error; its text goes to the log."""
+    log_failure(what, f"{type(exc).__name__}: {exc}", secrets)
+    return f"{what}: {type(exc).__name__} {SEE_LOG}"
+
+
 class SecretBackendError(Exception):
     """Base error. Messages must never contain secret values."""
 
