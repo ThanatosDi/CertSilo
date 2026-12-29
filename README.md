@@ -53,13 +53,13 @@ docker compose exec certsilo certsilo user create admin
 
 服務只開放在 `127.0.0.1:8080`，請在前面放 HTTPS 反向 proxy。登入 cookie 只能經由 HTTPS 傳送。
 
-還要在 `compose.yml` 的 `certsilo` 加上這行，否則所有使用者都會被當成同一個 IP，登入次數限制會互相影響：
+還要在 `.env` 設定 proxy 的 IP，否則所有使用者都會被當成同一個 IP，登入次數限制會互相影響：
 
-```yaml
-command: ["python", "-m", "certsilo.serve", "--proxy-headers", "--forwarded-allow-ips=<proxy IP>"]
+```bash
+CERTSILO_FORWARDED_ALLOW_IPS=<proxy IP>
 ```
 
-- proxy 直接在同一台主機執行：`<proxy IP>` 填該 Docker network 的 gateway IP，用 `docker network inspect` 查詢。
+- proxy 直接在同一台主機執行：`<proxy IP>` 填該 Docker network 的 gateway IP，不是 `127.0.0.1`。查詢方式見[反向 proxy](docs/guide.md#反向-proxy)。
 - proxy 是 container：加入同一個 network，連到 `certsilo:8000`，並填該 container 的 IP。
 - proxy 在其他主機：把 `ports` 的 `127.0.0.1` 改成內網 IP。
 

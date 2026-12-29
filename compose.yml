@@ -78,6 +78,9 @@ services:
       CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-true}
       # Needed for passkeys, e.g. https://certsilo.example.com
       CERTSILO_PUBLIC_URL: ${CERTSILO_PUBLIC_URL:-}
+      # IP addresses / CIDR ranges of the TLS proxy (no `*`), needed to see the real client IP. For
+      # a proxy on this host that is the gateway of the Docker network, not 127.0.0.1.
+      CERTSILO_FORWARDED_ALLOW_IPS: ${CERTSILO_FORWARDED_ALLOW_IPS:-}
     # Do not also set these as environment variables: those win over the files.
     secrets:
       - source: encryption_key

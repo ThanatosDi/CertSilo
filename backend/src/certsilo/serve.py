@@ -25,10 +25,22 @@ PORT = 8000
 STOP_TIMEOUT_SECONDS = 30
 
 
-def api_command(extra_args: Sequence[str] = ()) -> list[str]:
+def api_command(
+    extra_args: Sequence[str] = (), forwarded_allow_ips: str | None = None
+) -> list[str]:
+    # Options given on the command line win over the setting.
+    given = {arg.partition("=")[0] for arg in extra_args}
+    proxy_args = []
+    if forwarded_allow_ips and not given & {
+        "--proxy-headers",
+        "--no-proxy-headers",
+        "--forwarded-allow-ips",
+    }:
+        proxy_args = ["--proxy-headers", f"--forwarded-allow-ips={forwarded_allow_ips}"]
     return [
         *(sys.executable, "-m", "uvicorn", "certsilo.main:app"),
         *("--host", "0.0.0.0", "--port", str(PORT)),
+        *proxy_args,
         *extra_args,
     ]
 
@@ -100,7 +112,7 @@ def main() -> None:
     settings = get_settings()
     sys.exit(
         supervise(
-            api_command(sys.argv[1:]),
+            api_command(sys.argv[1:], settings.forwarded_allow_ips),
             background_commands(settings.worker_concurrency),
             api_ready,
             stop,

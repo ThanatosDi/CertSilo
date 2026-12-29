@@ -5,7 +5,7 @@ variable with the same name wins, even an empty one.
 """
 
 from functools import lru_cache
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -63,6 +63,10 @@ class Settings(DatabaseSettings):
     # Where users open CertSilo, e.g. https://certsilo.example.com. Needed for passkeys, which
     # are bound to its host name: after changing that, users have to add them again.
     public_url: str | None = None
+    # Reverse proxies whose X-Forwarded-For / X-Forwarded-Proto are believed: IP addresses and
+    # CIDR ranges, separated by commas. Without it, all users behind a proxy share its address in
+    # the login throttling and the audit log.
+    forwarded_allow_ips: str | None = None
     # Login throttling: max failed logins within the window, per username + IP and per IP.
     # The first and the last value also limit wrong current passwords in "change password".
     login_max_failures: int = 5
@@ -124,6 +128,32 @@ class Settings(DatabaseSettings):
         default_port = 443 if url.scheme == "https" else 80
         port = f":{url.port}" if url.port not in (None, default_port) else ""
         return f"{url.scheme}://{host}{port}"
+
+    @field_validator("forwarded_allow_ips")
+    @classmethod
+    def _proxies(cls, v: str | None) -> str | None:
+        """Checked here because uvicorn silently ignores entries that it cannot parse."""
+        if not v or not v.strip():
+            return None
+        entries = [entry.strip() for entry in v.split(",")]
+        for entry in entries:
+            try:
+                # Strict, like uvicorn: 172.18.0.1/16 is refused, 172.18.0.0/16 is not.
+                everyone = "/" in entry and ip_network(entry).prefixlen == 0
+                if "/" not in entry:
+                    ip_address(entry)
+            except ValueError:
+                everyone = entry == "*"
+                if not everyone:
+                    raise ValueError(
+                        f"{entry!r} is not an IP address or CIDR range, e.g. 172.18.0.0/16"
+                    ) from None
+            if everyone:
+                raise ValueError(
+                    f"{entry} would let anyone fake their address and avoid the login throttling; "
+                    "list only your proxies"
+                )
+        return ",".join(entries)
 
     @field_validator("proton_pass_bin")
     @classmethod

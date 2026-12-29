@@ -66,3 +66,37 @@ def test_empty_secret_file_is_refused(secrets, name):
     (secrets / f"certsilo_{name}").write_text("\n")
     with pytest.raises(ValidationError, match=name):
         Settings(_secrets_dir=secrets)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (" ", None),
+        ("127.0.0.1", "127.0.0.1"),
+        (" 172.18.0.1 , 10.0.0.0/8 ", "172.18.0.1,10.0.0.0/8"),
+        ("::1,fd00::/8", "::1,fd00::/8"),
+    ],
+)
+def test_forwarded_allow_ips(monkeypatch, value, expected):
+    monkeypatch.setenv("CERTSILO_FORWARDED_ALLOW_IPS", value)
+    assert Settings().forwarded_allow_ips == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "*",
+        "10.0.0.1,*",
+        "0.0.0.0/0",
+        "::/0",
+        "proxy.internal",
+        "unix:",
+        "10.0.0.1,",
+        # uvicorn would silently ignore it because of the host bits.
+        "172.18.0.1/16",
+    ],
+)
+def test_unusable_forwarded_allow_ips(monkeypatch, value):
+    monkeypatch.setenv("CERTSILO_FORWARDED_ALLOW_IPS", value)
+    with pytest.raises(ValidationError, match="forwarded_allow_ips"):
+        Settings()

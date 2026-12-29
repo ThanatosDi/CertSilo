@@ -19,7 +19,7 @@ SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE, include_in_sch
 
 
 def client_ip(request: Request) -> str | None:
-    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client.
+    # Behind a proxy, set CERTSILO_FORWARDED_ALLOW_IPS so this is the real client.
     return request.client.host if request.client else None
 
 
