@@ -1,5 +1,8 @@
 name: Claude
 
+# Merge changes of this file into main first, then main into dev: the action only runs if the
+# file is the same as on the default branch. Otherwise it is skipped, and the check still passes.
+
 on:
   issue_comment:
     types: [created]
@@ -27,12 +30,13 @@ jobs:
       actions: read
     steps:
       # issue 事件預設 checkout main，但開發都在 dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
           fetch-depth: 1
+          persist-credentials: false
 
-      - uses: anthropics/claude-code-action@v1
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           base_branch: dev
