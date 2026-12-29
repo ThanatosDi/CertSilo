@@ -90,6 +90,8 @@ class Settings(DatabaseSettings):
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
     # index.html. Leave unset in local dev, where Vite serves the frontend.
     static_dir: Path | None = None
+    # Written when the image is built (scripts/version.sh).
+    version_file: Path = Path("/app/VERSION")
 
     # lego
     lego_bin: str = "lego"

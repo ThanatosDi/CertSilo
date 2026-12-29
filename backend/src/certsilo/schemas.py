@@ -438,5 +438,10 @@ class SystemComponent(BaseModel):
     version: str | None
 
 
+class AppVersion(BaseModel):
+    version: str | None
+    """None: not running from an image."""
+
+
 class SystemOverview(BaseModel):
     components: list[SystemComponent]

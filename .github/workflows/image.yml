@@ -16,6 +16,7 @@ on:
       - backend/src/certsilo/serve.py
       - frontend/package.json
       - frontend/pnpm-lock.yaml
+      - scripts/version.sh
       - .github/smoke-test.sh
       - .github/workflows/image.yml
   push:
@@ -95,6 +96,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: CERTSILO_VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

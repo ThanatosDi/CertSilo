@@ -7,10 +7,11 @@ import {
   ShieldCheckIcon,
   UserRoundKeyIcon,
 } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { t } from '@/i18n'
+import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 
 const nav = computed(() => [
@@ -23,6 +24,17 @@ const nav = computed(() => [
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+const version = ref<string | null>(null)
+watch(
+  () => !!auth.user,
+  async (signedIn) => {
+    if (!signedIn || version.value) return
+    const { data } = await api.GET('/api/system/version')
+    version.value = data?.version ?? null
+  },
+  { immediate: true },
+)
 
 async function logout() {
   await auth.logout()
@@ -48,7 +60,14 @@ async function logout() {
         </RouterLink>
       </nav>
 
-      <div v-if="auth.user" class="mt-auto space-y-1 border-t pt-4">
+      <div
+        v-if="version"
+        class="mt-auto truncate px-2 pt-4 pb-2 text-center text-xs text-muted-foreground"
+        :title="version"
+      >
+        {{ version }}
+      </div>
+      <div v-if="auth.user" class="space-y-1 border-t pt-4" :class="{ 'mt-auto': !version }">
         <div class="truncate px-2 pb-1 text-xs text-muted-foreground">
           {{ t('nav.signedInAs') }}<span class="font-medium text-foreground">{{ auth.user.username }}</span>
         </div>

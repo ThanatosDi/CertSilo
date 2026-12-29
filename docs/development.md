@@ -87,6 +87,16 @@ git push origin v1.2.3
 | `v1.2.3` | `1.2.3`、`1.2`、`latest` |
 | `v1.2.3-rc.1` | 只有 `1.2.3-rc.1` |
 
+側邊欄的版本號在 build image 時由 `scripts/version.sh` 決定：
+
+| build 的 commit | 版本號 |
+|---|---|
+| 有 `v` 開頭的 tag | 該 tag，例如 `v1.0.0` |
+| `dev` 或 `main` | 下一個預定版本：最新 tag 是 `v1.0.0-rc.1` 時為 `v1.0.0-rc.2`，是 `v1.0.0` 時為 `v1.0.1-rc.1` |
+| 其他分支 | 分支名稱與 commit，例如 `feat/x+1a2b3c4` |
+
+不含未 commit 的修改。可用 `--build-arg CERTSILO_VERSION=...` 指定。
+
 package 第一次發布時是私有的，下載前要 `docker login ghcr.io`。要公開的話，在 GitHub 的 package 設定頁修改。
 
 PR 修改 `Dockerfile`、`compose.yml`、相依套件等檔案時，也會 build 並測試，但不發布。測試腳本可在本機執行（8080 埠不能被佔用）：
