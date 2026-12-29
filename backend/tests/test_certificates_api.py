@@ -334,6 +334,17 @@ def test_files_are_deleted_under_the_lock_after_the_commit(ctx, monkeypatch, cap
     assert events == ["lock", "commit", "files", "unlock"]
     assert "could not delete the files" in caplog.text
 
+    # Those files must not become part of a new certificate with the same name.
+    assert _create(ctx).status_code == 500
+    ctx.session.rollback()  # as at the end of a real request
+    assert ctx.client.get("/api/certificates").json() == []
+
+
+def test_new_certificate_does_not_take_over_old_files(ctx):
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+    assert _create(ctx).status_code == 201
+    assert list(directory.iterdir()) == []
+
 
 def test_account_files_are_deleted_after_the_commit(ctx, monkeypatch, caplog):
     account = ctx.body["acme_account_id"]

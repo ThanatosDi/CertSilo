@@ -132,7 +132,9 @@ def list_certificates(session: SessionDep):
 
 
 @router.post("/certificates", response_model=CertificateOut, status_code=201)
-def create_certificate(body: CertificateCreate, session: SessionDep, audit: AuditDep):
+def create_certificate(
+    body: CertificateCreate, session: SessionDep, settings: SettingsDep, audit: AuditDep
+):
     if session.scalar(select(Certificate.id).where(Certificate.name == body.name)):
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"a certificate named {body.name!r} already exists"
@@ -151,9 +153,23 @@ def create_certificate(body: CertificateCreate, session: SessionDep, audit: Audi
         target_id=cert.id,
         detail={"name": cert.name, "domains": cert.domains, "dry_run": body.dry_run},
     )
+    session.flush()  # the name is ours now, so any files are left from a deleted certificate
+    _remove_old_files(settings, cert)
     session.commit()
     (dry_run_certificate if body.dry_run else obtain_certificate).delay(str(cert.id))
     return cert
+
+
+def _remove_old_files(settings: Settings, cert: Certificate) -> None:
+    """Any that revoking or deleting could not remove: lego would take them for the current ones."""
+    try:
+        remove_certificate_files_everywhere(settings, cert.name)
+    except OSError as exc:
+        log.exception("could not delete the old files of certificate %r", cert.name)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"the files of the previous certificate could not be deleted: {exc.strerror}",
+        ) from exc
 
 
 def _is_running(cert: Certificate, settings: Settings) -> bool:
@@ -269,7 +285,7 @@ def delete_certificate(
         )
         session.commit()
         # Only now: if the commit failed, the certificate would still exist, but without its key.
-        # Also needed for correctness: lego would reuse old files for a new one of the same name.
+        # Files that remain are deleted when a certificate with the same name is created.
         try:
             remove_certificate_files_everywhere(settings, name)
         except OSError:
@@ -398,15 +414,7 @@ def _reset_revoked(session: SessionDep, settings: Settings, cert: Certificate) -
         session.refresh(cert)
         if cert.status != CertificateStatus.REVOKED:  # requested again by someone else
             return
-        # Any that revoking could not delete: lego would take them for the current certificate.
-        try:
-            remove_certificate_files_everywhere(settings, cert.name)
-        except OSError as exc:
-            log.exception("could not delete the files of revoked certificate %s", cert.id)
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                f"the files of the revoked certificate could not be deleted: {exc.strerror}",
-            ) from exc
+        _remove_old_files(settings, cert)
         cert.status, cert.not_after, cert.last_error = CertificateStatus.PENDING, None, None
         session.commit()
 
