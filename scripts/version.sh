@@ -23,8 +23,10 @@ branch=$(git symbolic-ref --quiet --short HEAD || true)
 case $branch in
   '') echo "$commit" ;;
   dev | main)
-    # Of all tags, also those that are not in the history of this branch.
-    latest=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
+    # Of all tags, also those that are not in the history of this branch. Only the formats that
+    # can be counted up; grep fails if there are none.
+    latest=$(git tag --list 'v[0-9]*' --sort=-v:refname |
+      { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' || true; } | head -n 1)
     case $latest in
       '') echo "$branch+$commit" ;;
       *-rc.*) echo "${latest%-rc.*}-rc.$((${latest##*-rc.} + 1))" ;;
