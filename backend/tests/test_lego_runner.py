@@ -85,6 +85,7 @@ def test_output_does_not_contain_the_secrets(monkeypatch, tmp_path):
             f"plain {secret}",
             f"query {quote(secret, safe='')} {quote_plus(secret)}",
             f"basic {b64encode(secret.encode()).decode()}",
+            f"basic {b64encode(f'{long}:{secret}'.encode()).decode()}",
             json.dumps({"level": "ERROR", "error": f"login {secret} failed"}),
             f"hmac {hmac}, {long}, {short}, ttl 120",
         ]
@@ -99,6 +100,7 @@ def test_output_does_not_contain_the_secrets(monkeypatch, tmp_path):
     expected = [
         "plain ***",
         "query *** ***",
+        "basic ***",
         "basic ***",
         '{"level": "ERROR", "error": "login *** failed"}',
         "hmac ***, ***, ***, ttl 120",

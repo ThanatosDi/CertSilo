@@ -125,6 +125,14 @@ def test_failures_only_name_the_type(monkeypatch, caplog, make, ref):
         assert "CLIENTSECRET" not in caplog.text and "ENCRYPTIONKEY" not in caplog.text
 
 
+def test_onepassword_sdk_cannot_be_loaded(monkeypatch, caplog):
+    backend = _onepassword(monkeypatch)
+    monkeypatch.setitem(sys.modules, "onepassword.client", None)
+    for call in (backend.health_check, lambda: backend.resolve("op://v/i/f")):
+        with pytest.raises(SecretBackendError, match=r"^1Password: ModuleNotFoundError \(see"):
+            call()
+
+
 def test_onepassword_health_check(monkeypatch, caplog):
     with pytest.raises(SecretBackendError, match="cannot list the vaults: PermissionError"):
         _onepassword(monkeypatch).health_check()

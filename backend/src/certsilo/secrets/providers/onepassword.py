@@ -5,6 +5,8 @@ never from inside a running event loop).
 """
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any
 
 from pydantic import BaseModel, SecretStr
 
@@ -38,6 +40,14 @@ class OnePasswordBackend(ExternalSecretBackend):
     def _failure(self, what: str, exc: Exception) -> str:
         token = self.credentials.service_account_token.get_secret_value()
         return failure(what, exc, [token, token.removeprefix("ops_")])
+
+    def _run[T](self, call: Coroutine[Any, Any, T]) -> T:
+        try:
+            return asyncio.run(call)
+        except SecretBackendError:
+            raise
+        except Exception as exc:  # e.g. the SDK cannot be loaded
+            raise SecretBackendError(self._failure("1Password", exc)) from exc
 
     async def _client(self):
         from onepassword.client import Client
@@ -74,7 +84,7 @@ class OnePasswordBackend(ExternalSecretBackend):
                     raise SecretResolveError(self._failure(what, exc)) from exc
             return out
 
-        return asyncio.run(run())
+        return self._run(run())
 
     def health_check(self) -> None:
         async def run():
@@ -85,4 +95,4 @@ class OnePasswordBackend(ExternalSecretBackend):
                 what = "1Password: cannot list the vaults"
                 raise SecretBackendError(self._failure(what, exc)) from exc
 
-        asyncio.run(run())
+        self._run(run())

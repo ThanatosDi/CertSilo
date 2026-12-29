@@ -17,6 +17,7 @@ from base64 import b64encode, urlsafe_b64encode
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import permutations
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
@@ -172,8 +173,11 @@ def build_env(dns_env: dict[str, str], eab_hmac: str | None = None) -> dict[str,
 
 def _mask(text: str, secrets: Iterable[str]) -> str:
     """Hide ``secrets``: the output is stored and shown, and errors may repeat a request."""
+    secrets = set(secrets)
+    # Basic auth: which ones are the user name and the password is not known.
+    logins = (f"{user}:{password}" for user, password in permutations(secrets, 2))
     forms = set()
-    for secret in secrets:
+    for secret in (*secrets, *logins):
         raw = secret.encode()
         # As it is, in a URL, in JSON (the log of lego) and in Base64, e.g. for Basic auth.
         forms |= {secret, quote(secret, safe=""), quote_plus(secret), json.dumps(secret)[1:-1]}
