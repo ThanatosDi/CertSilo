@@ -1,10 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from certsilo.api import api_router
+from certsilo.auth import AuthBusyError, dummy_hash
 from certsilo.bootstrap import init_cipher
 from certsilo.config import get_settings
 from certsilo.db import SessionLocal
@@ -28,6 +30,7 @@ async def lifespan(_app: FastAPI):
                 "No users yet. Create one with: certsilo user create <username> "
                 "(Docker: docker compose exec certsilo certsilo user create <username>)"
             )
+    dummy_hash()
     if settings.cookie_secure and not settings.forwarded_allow_ips:
         logger.warning(
             "CERTSILO_FORWARDED_ALLOW_IPS is not set. Behind a TLS reverse proxy, all users then "
@@ -39,5 +42,15 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="CertSilo", version="0.1.0", lifespan=lifespan)
 app.include_router(api_router)
+
+
+@app.exception_handler(AuthBusyError)
+def auth_busy(_request: Request, _exc: AuthBusyError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "too many logins at the same time, try again"},
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
 # Must come last: the SPA is mounted at "/" and would otherwise shadow the API routes.
 mount_spa(app, get_settings().static_dir)

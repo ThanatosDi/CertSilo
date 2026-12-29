@@ -318,11 +318,7 @@ class UserOut(ORM):
     username: str
     role: Role
     last_login_at: datetime | None
-
-
-class PasswordChange(BaseModel):
-    current_password: str = Field(min_length=1, max_length=1024)
-    new_password: str = Field(min_length=12, max_length=1024)
+    two_factor_enabled: bool
 
 
 class PasswordConfirmation(BaseModel):
@@ -371,6 +367,10 @@ class IdentityConfirmation(PasswordConfirmation):
     """TOTP or recovery code; required if the user has two-factor authentication."""
 
 
+class PasswordChange(IdentityConfirmation):
+    new_password: str = Field(min_length=12, max_length=1024)
+
+
 class PasskeyLogin(BaseModel):
     credential: dict[str, Any]
     """JSON of the ``PublicKeyCredential`` from the browser."""
@@ -385,7 +385,6 @@ class PasskeyCreate(PasskeyLogin):
 
 class ManagedUserOut(UserOut):
     is_active: bool
-    two_factor_enabled: bool
     passkey_count: int = 0
     created_at: datetime
 

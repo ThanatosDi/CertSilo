@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import TwoFactorCodeInput from '@/components/TwoFactorCodeInput.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { t } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 
 const MIN_LENGTH = 12
-const empty = () => ({ current: '', next: '', repeat: '' })
+const auth = useAuthStore()
+const empty = () => ({ current: '', next: '', repeat: '', code: '' })
 const form = ref(empty())
 const error = ref('')
 const done = ref(false)
@@ -24,7 +27,11 @@ async function submit() {
   busy.value = true
   try {
     const { error: err } = await api.POST('/api/auth/password', {
-      body: { current_password: form.value.current, new_password: form.value.next },
+      body: {
+        current_password: form.value.current,
+        new_password: form.value.next,
+        code: form.value.code || undefined,
+      },
     })
     if (err) {
       error.value = errorMessage(err)
@@ -79,6 +86,13 @@ async function submit() {
           required
         />
       </div>
+      <TwoFactorCodeInput
+        v-if="auth.user?.two_factor_enabled"
+        id="pw-code"
+        v-model="form.code"
+        :label="t('twoFactor.enterCode')"
+        allow-recovery
+      />
       <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
       <div class="flex items-center gap-3">
         <Button type="submit" :disabled="busy">{{ t('password.submit') }}</Button>

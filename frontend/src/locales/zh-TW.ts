@@ -334,10 +334,12 @@ export default {
       settings: '一般設定',
       user: '使用者',
     },
-    /** Same structure as the action names of the backend, e.g. ``auth.login``. */
+    /** Same structure as the action names of the backend, e.g. ``auth.login``. Dots after the
+     * first one become ``_``. */
     actions: {
       auth: {
         login: '登入',
+        login_password_ok: '密碼正確，等待驗證碼',
         logout: '登出',
         password_change: '變更密碼',
         two_factor_setup: '設定兩步驟驗證',

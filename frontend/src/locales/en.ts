@@ -359,6 +359,7 @@ export default {
     actions: {
       auth: {
         login: 'Log in',
+        login_password_ok: 'Correct password, waiting for the code',
         logout: 'Log out',
         password_change: 'Change password',
         two_factor_setup: 'Set up two-factor authentication',

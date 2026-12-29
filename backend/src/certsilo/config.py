@@ -68,7 +68,8 @@ class Settings(DatabaseSettings):
     # the login throttling and the audit log.
     forwarded_allow_ips: str | None = None
     # Login throttling: max failed logins within the window, per username + IP and per IP.
-    # The first and the last value also limit wrong current passwords in "change password".
+    # The first and the last value also limit wrong passwords and codes, per user, when a
+    # logged-in user changes how to sign in.
     login_max_failures: int = 5
     login_max_failures_per_ip: int = 20
     login_failure_window_minutes: int = 15

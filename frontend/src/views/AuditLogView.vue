@@ -77,6 +77,12 @@ async function load() {
   table.value?.$el.scrollTo({ top: 0 })
 }
 
+function actionName(action: string) {
+  // ``auth.login.password_ok`` cannot be below ``auth.login``, which is a text itself.
+  const [group, ...rest] = action.split('.')
+  return tOptional(`audit.actions.${group}.${rest.join('_')}`) ?? action
+}
+
 function applyFilters() {
   if (page.value === 1) load()
   else page.value = 1 // loads it
@@ -149,7 +155,7 @@ onMounted(load)
           <TableCell class="whitespace-nowrap text-sm">{{ formatDateTime(row.created_at) }}</TableCell>
           <TableCell class="font-medium">{{ row.actor }}</TableCell>
           <TableCell>
-            <span :title="row.action">{{ tOptional(`audit.actions.${row.action}`) ?? row.action }}</span>
+            <span :title="row.action">{{ actionName(row.action) }}</span>
           </TableCell>
           <TableCell>
             <Badge :variant="row.success ? 'secondary' : 'destructive'">

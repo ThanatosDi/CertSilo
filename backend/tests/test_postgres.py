@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from itertools import cycle
 from threading import Barrier
 
 import pyotp
@@ -160,7 +161,7 @@ def db(engine, settings, monkeypatch) -> Iterator[sessionmaker[Session]]:
         "x" * 16, KdfParams(salt=b"s" * 16, time_cost=1, memory_cost=8, parallelism=1)
     )
     monkeypatch.setattr(auth, "_hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
-    auth._dummy_hash.cache_clear()
+    auth.dummy_hash.cache_clear()
     app.dependency_overrides[get_session] = _session
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_cipher] = lambda: cipher
@@ -241,6 +242,53 @@ def test_simultaneous_wrong_codes_do_not_pass_the_limit(client, db, clock, setti
     with db() as s:
         reasons = s.scalars(select(AuditLog.detail).where(AuditLog.success.is_(False)))
         assert Counter(d["reason"] for d in reasons)[auth.WRONG_CODE] == 3
+
+
+@pytest.mark.parametrize(
+    ("limits", "usernames"),
+    [((3, 1000), ["admin"]), ((1000, 3), [f"invented{i}" for i in range(PARALLEL)])],
+)
+def test_simultaneous_wrong_passwords_do_not_pass_the_limit(
+    client, db, settings, limits, usernames
+):
+    settings.login_max_failures, settings.login_max_failures_per_ip = limits
+    names = cycle(usernames)
+
+    def attempt() -> int:
+        body = {"username": next(names), "password": "wrong password!!"}
+        return TestClient(app).post("/api/auth/login", json=body).status_code
+
+    assert Counter(at_once(attempt)) == {401: 3, 429: PARALLEL - 3}
+    with db() as s:
+        failures = s.scalars(select(AuditLog.detail).where(AuditLog.success.is_(False))).all()
+    # The refusals inside the lock are recorded once too.
+    assert Counter(d.get("reason") for d in failures) == {None: 3, auth.THROTTLED: 1}
+
+
+def test_logins_wait_for_argon2_without_a_connection(client, db, monkeypatch):
+    """More logins than connections: waiting ones must not hold any."""
+    small = create_engine(db.kw["bind"].url, pool_size=1, max_overflow=0, pool_timeout=5)
+    checked = Barrier(4)
+    verify = auth.verify_password
+
+    def _verify(*args):
+        checked.wait(timeout=5)  # all of them are here at the same time
+        return verify(*args)
+
+    def _session():
+        with Session(small, expire_on_commit=False) as s:
+            yield s
+
+    monkeypatch.setattr(auth, "verify_password", _verify)
+    app.dependency_overrides[get_session] = _session
+    body = {"username": "admin", "password": PASSWORD}
+    try:
+        codes = at_once(
+            lambda: TestClient(app).post("/api/auth/login", json=body).status_code, times=4
+        )
+    finally:
+        small.dispose()
+    assert codes == [200] * 4
 
 
 def test_a_passkey_response_signs_in_once(client):

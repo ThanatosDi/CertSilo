@@ -34,6 +34,9 @@ export interface paths {
          * Login
          * @description With two-factor authentication, ``code`` is required too: without it, the correct
          *     password is answered with 401 "two-factor code required".
+         *
+         *     The password is checked without a database connection or lock, because that is slow and
+         *     anyone can cause it. Whether it counts is decided afterwards, one login at a time.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;
@@ -1120,10 +1123,10 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Last Login At */
             last_login_at: string | null;
-            /** Is Active */
-            is_active: boolean;
             /** Two Factor Enabled */
             two_factor_enabled: boolean;
+            /** Is Active */
+            is_active: boolean;
             /**
              * Passkey Count
              * @default 0
@@ -1244,6 +1247,8 @@ export interface components {
         PasswordChange: {
             /** Current Password */
             current_password: string;
+            /** Code */
+            code?: string | null;
             /** New Password */
             new_password: string;
         };
@@ -1424,6 +1429,8 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Last Login At */
             last_login_at: string | null;
+            /** Two Factor Enabled */
+            two_factor_enabled: boolean;
         };
         /** UserPasswordReset */
         UserPasswordReset: {
