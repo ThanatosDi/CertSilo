@@ -14,7 +14,7 @@ from certsilo.secrets.base import (
 )
 from certsilo.secrets.registry import register
 
-_REF = re.compile(r"^projects/[^/]+/secrets/[^/]+/versions/[^/]+$")
+_REF = re.compile(r"^projects/[^/\s]+/secrets/[^/\s]+/versions/[^/\s]+\Z")
 
 
 class GcpCredentials(BaseModel):

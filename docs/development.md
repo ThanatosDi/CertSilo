@@ -116,6 +116,7 @@ act pull_request -W .github/workflows/image.yml -j test
 - migration 與每張憑證的簽發都以 PostgreSQL advisory lock 避免同時執行。
 - 時間一律以 UTC 儲存，API 也回傳 UTC，前端顯示時才轉換。
 - lego 的認證只經由環境變數傳入，不放在命令列參數。DNS Provider 只接受 `lego dnshelp` 列出的服務商與變數，API 與 worker 都會檢查。
+- API、worker 與 lego 在同一個 container 以同一個使用者（UID 10001）執行，彼此沒有隔離：任一個被入侵，就能讀取加密金鑰與 `/data/lego` 的私鑰。`/data/lego` 的權限是 `0700`，只防止其他使用者讀取，每次啟動時都會重新設定。要拆成不同 container，須先把撤銷與刪除檔案移到 worker，因為目前由 API 直接執行。
 - Proton Pass 每次讀取都在臨時目錄開新的 session（login → `item view` → `logout --force` → 刪除目錄），不保留 session。
 
 [架構圖](architecture.html)

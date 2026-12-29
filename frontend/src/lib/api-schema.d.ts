@@ -593,7 +593,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Providers */
+        /**
+         * List Providers
+         * @description Only administrators see the refs: they show how the secret manager is organised.
+         */
         get: operations["list_providers_api_dns_providers_get"];
         put?: never;
         /** Create Provider */

@@ -834,7 +834,10 @@ def test_passkey_login(client, user, db, public_url):
     browser = TestClient(app)
     r = login_passkey(device, browser)
     assert (r.status_code, r.json()["username"]) == (200, "admin")
-    assert "httponly" in r.headers["set-cookie"].lower()
+    (deleted,) = [c for c in r.headers.get_list("set-cookie") if "passkey" in c.split("=")[0]]
+    assert "max-age=0" in deleted.lower()
+    for attribute in ("httponly", "samesite=strict", "path=/api/auth/passkeys"):
+        assert attribute in deleted.lower()
     assert browser.get("/api/auth/me").status_code == 200
     assert client.get(PASSKEYS).json()[0]["last_used_at"] is not None
     row = audit_rows(db, auth.LOGIN_ACTION)[-1]

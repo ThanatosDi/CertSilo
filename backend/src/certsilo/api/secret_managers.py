@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from typing import get_args
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import SecretStr, ValidationError
@@ -53,7 +54,9 @@ def _with_stored_settings(cipher, manager: SecretManager, credentials: dict) -> 
     omitted = sorted(
         name
         for name, field in fields.items()
-        if field.annotation is not SecretStr and name not in credentials
+        # Also ``SecretStr | None``.
+        if SecretStr not in (field.annotation, *get_args(field.annotation))
+        and name not in credentials
     )
     if not omitted:
         return credentials

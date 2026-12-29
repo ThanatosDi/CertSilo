@@ -183,14 +183,14 @@ class DnsProviderOut(ORM):
     fields: dict[str, DnsFieldOut]
 
     @classmethod
-    def from_model(cls, m) -> "DnsProviderOut":
+    def from_model(cls, m, *, show_refs: bool = True) -> "DnsProviderOut":
         return cls(
             id=m.id,
             name=m.name,
             lego_provider=m.lego_provider,
             secret_manager_id=m.secret_manager_id,
             fields={
-                env: DnsFieldOut(kind="ref", ref=v["ref"])
+                env: DnsFieldOut(kind="ref", ref=v["ref"] if show_refs else None)
                 if "ref" in v
                 else DnsFieldOut(kind="ciphertext")
                 for env, v in m.fields.items()

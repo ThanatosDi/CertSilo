@@ -4,9 +4,9 @@ from collections.abc import Collection
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select, update
 
-from certsilo.api.deps import AuditDep, CipherDep, SessionDep, SettingsDep
+from certsilo.api.deps import AuditDep, CipherDep, CurrentUser, SessionDep, SettingsDep
 from certsilo.lego import providers as lego_providers
-from certsilo.models import Certificate, DnsProvider, SecretManager
+from certsilo.models import Certificate, DnsProvider, Role, SecretManager
 from certsilo.schemas import DnsProviderCreate, DnsProviderOut, DnsProviderUpdate, LegoProviderOut
 from certsilo.secrets import fernet
 from certsilo.secrets.base import InvalidSecretRef, SecretBackendError
@@ -61,9 +61,11 @@ def _stored_fields(
 
 
 @router.get("", response_model=list[DnsProviderOut])
-def list_providers(session: SessionDep):
+def list_providers(session: SessionDep, user: CurrentUser):
+    """Only administrators see the refs: they show how the secret manager is organised."""
     rows = session.scalars(select(DnsProvider).order_by(DnsProvider.name)).all()
-    return [DnsProviderOut.from_model(r) for r in rows]
+    show_refs = Role(user.role).includes(Role.ADMIN)
+    return [DnsProviderOut.from_model(r, show_refs=show_refs) for r in rows]
 
 
 @router.get("/types", response_model=list[LegoProviderOut])

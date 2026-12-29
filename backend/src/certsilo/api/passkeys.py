@@ -56,6 +56,17 @@ def _set_challenge(response: Response, sealed: str, settings) -> None:
     )
 
 
+def _delete_challenge(response: Response, settings) -> None:
+    # The same attributes as above: browsers may ignore it otherwise.
+    response.delete_cookie(
+        passkeys.CHALLENGE_COOKIE,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path=COOKIE_PATH,
+    )
+
+
 @router.get("/config", response_model=PasskeyConfigOut)
 def get_config(settings: SettingsDep):
     """Public, for the login page: browsers only offer passkeys on this origin."""
@@ -101,7 +112,7 @@ def login(
     user = passkey.user
     detail = {"method": "passkey", "passkey": passkey.name}
     start_session(session, user, auditor, settings, request, response, detail)
-    response.delete_cookie(passkeys.CHALLENGE_COOKIE, path=COOKIE_PATH)
+    _delete_challenge(response, settings)
     return user
 
 
@@ -155,7 +166,7 @@ def add_passkey(
         auth.PASSKEY_ADD, target_type="passkey", target_id=passkey.id, detail={"name": passkey.name}
     )
     session.commit()
-    response.delete_cookie(passkeys.CHALLENGE_COOKIE, path=COOKIE_PATH)
+    _delete_challenge(response, settings)
     return passkey
 
 

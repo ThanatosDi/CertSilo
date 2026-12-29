@@ -179,6 +179,24 @@ def _finish(ctx, cert, **values):
     return row
 
 
+@pytest.mark.parametrize(("first", "second"), [("x", "x.issuer"), ("x.issuer", "x")])
+def test_certificates_cannot_share_files(ctx, first, second):
+    """x.issuer.crt would be the certificate of one and the issuer of the other."""
+    assert _create(ctx, name=first).status_code == 201
+    assert _create(ctx, name=second).status_code == 409
+    assert _create(ctx, name="y.issuer").status_code == 201
+
+
+def test_only_administrators_see_refs(ctx):
+    row = ctx.session.scalars(select(DnsProvider)).one()
+    row.fields = {"CF_API_KEY": {"ref": "op://Infra/Cloudflare/key"}}
+    ctx.session.commit()
+    for role, ref in (("admin", "op://Infra/Cloudflare/key"), ("operator", None), ("viewer", None)):
+        app.dependency_overrides[require_user] = lambda role=role: SimpleNamespace(role=role)
+        [provider] = ctx.client.get("/api/dns-providers").json()
+        assert provider["fields"] == {"CF_API_KEY": {"kind": "ref", "ref": ref}}
+
+
 def test_dry_run_first_then_issue(ctx):
     cert = _create(ctx, dry_run=True).json()
     assert (cert["status"], cert["dry_run_status"]) == ("draft", "pending")

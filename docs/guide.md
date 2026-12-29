@@ -116,6 +116,7 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 - **網域、金鑰類型、ACME 帳號**：儲存後立即重新簽發（「未簽發」的憑證除外），會計入 CA 的簽發次數限制。成功前保留現有憑證；舊憑證不會撤銷。
 - **DNS Provider**：不重新簽發，下次簽發或續期時才使用。
 - 檔案位於 `/data/lego/<ACME 帳號 ID>/certificates/`，所以改 ACME 帳號會改變路徑。簽發成功後，舊路徑的檔案會刪除；在那之前無法刪除原本的 ACME 帳號。
+- `/data/lego` 只有 CertSilo 的使用者（UID 10001）能讀取，每次啟動時都會重設為 `0700`。其他 container 掛載 `lego-data` 讀取憑證時，要以 root 或 UID 10001 執行。
 
 ### 撤銷與刪除
 

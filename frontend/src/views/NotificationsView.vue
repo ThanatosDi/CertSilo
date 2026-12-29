@@ -216,7 +216,11 @@ onMounted(load)
         <p class="text-sm text-muted-foreground">
           <i18n-t keypath="notifications.description" scope="global">
             <template #link>
-              <a class="underline" href="https://github.com/caronc/apprise" target="_blank"
+              <a
+                class="underline"
+                href="https://github.com/caronc/apprise"
+                target="_blank"
+                rel="noopener noreferrer"
                 >Apprise</a
               >
             </template>
@@ -269,6 +273,7 @@ onMounted(load)
                   class="mt-2 inline-block underline"
                   href="https://github.com/caronc/apprise/wiki"
                   target="_blank"
+                  rel="noopener noreferrer"
                 >
                   {{ t('notifications.allServices') }}
                 </a>

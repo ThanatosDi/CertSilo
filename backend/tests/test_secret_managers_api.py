@@ -3,10 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from certsilo.api import secret_managers
 from certsilo.api.deps import get_auditor, require_user
 from certsilo.audit import CLI, Auditor
 from certsilo.config import Settings
@@ -75,6 +77,20 @@ def test_replace_token(ctx):
         select(AuditLog).where(AuditLog.action == "secret_manager.update")
     ).one()
     assert log.detail == {"name": "pp", "changed": ["credentials"]}
+
+
+def test_optional_secrets_are_not_filled_in(ctx, monkeypatch):
+    class Credentials(BaseModel):
+        token: SecretStr
+        extra: SecretStr | None = None
+        url: str = ""
+
+    backend = SimpleNamespace(Credentials=Credentials)
+    stored = {"token": "a", "extra": "old", "url": "https://old"}
+    monkeypatch.setattr(secret_managers, "get_backend_class", lambda _type: backend)
+    monkeypatch.setattr(secret_managers, "decrypt_credentials", lambda *_args: stored)
+    merged = secret_managers._with_stored_settings(None, SimpleNamespace(type="x"), {"token": "b"})
+    assert merged == {"token": "b", "url": "https://old"}
 
 
 @pytest.mark.parametrize("field", ["api_url", "identity_url"])

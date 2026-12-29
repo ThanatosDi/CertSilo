@@ -221,9 +221,13 @@ onMounted(() => Promise.all([load(), loadLegoProviders()]))
         <p class="text-sm text-muted-foreground">
           <i18n-t keypath="dns.description" scope="global">
             <template #link>
-              <a class="underline" href="https://go-acme.github.io/lego/dns/" target="_blank">{{
-                t('dns.legoDocs')
-              }}</a>
+              <a
+                class="underline"
+                href="https://go-acme.github.io/lego/dns/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ t('dns.legoDocs') }}</a
+              >
             </template>
           </i18n-t>
         </p>
