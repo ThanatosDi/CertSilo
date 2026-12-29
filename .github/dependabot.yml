@@ -1,0 +1,17 @@
+# Only read from the default branch.
+version: 2
+updates:
+  # Updates the pinned commits and the version comments after them.
+  # No target-branch: the Claude workflows must be changed on main first (see claude-review.yml).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Time for a compromised release to be noticed.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
