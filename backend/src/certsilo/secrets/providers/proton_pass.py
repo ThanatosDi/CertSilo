@@ -63,7 +63,7 @@ LOGIN_TOTAL_SECONDS = 50
 LOGIN_MIN_ATTEMPT_SECONDS = 5
 
 # pass-cli parses the PAT as ``pst_<64 chars>::<base64url key>``.
-_TOKEN_RE = re.compile(r"^pst_[^\s:]{64}::[A-Za-z0-9_-]+$")
+_TOKEN_RE = re.compile(r"^pst_[^\s:]{64}::[A-Za-z0-9_-]+\Z")
 
 # Causes pass-cli prints on stderr that are safe to show (no item names/values).
 _KNOWN_CAUSES = (

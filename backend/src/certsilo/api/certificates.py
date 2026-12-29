@@ -14,6 +14,7 @@ from certsilo.lego.runner import (
     account_path,
     certificate_file,
     check_ca,
+    colliding_names,
     remove_certificate_files_everywhere,
     revoke_with_lego,
 )
@@ -138,6 +139,14 @@ def create_certificate(
     if session.scalar(select(Certificate.id).where(Certificate.name == body.name)):
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"a certificate named {body.name!r} already exists"
+        )
+    other = session.scalar(
+        select(Certificate.name).where(Certificate.name.in_(colliding_names(body.name))).limit(1)
+    )
+    if other:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"the files of {body.name!r} would overwrite those of the certificate {other!r}",
         )
     if session.get(AcmeAccount, body.acme_account_id) is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown ACME account")

@@ -11,6 +11,7 @@ encryption key) never reaches lego.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 from base64 import b64encode, urlsafe_b64encode
@@ -25,6 +26,8 @@ from cryptography import x509
 
 from certsilo.config import Settings
 from certsilo.url_guard import check_outbound_url
+
+log = logging.getLogger(__name__)
 
 # ``lego run --help``, 5.10. Other values are directory URLs.
 CA_SHORTCODES = frozenset(
@@ -101,8 +104,30 @@ def certificate_file(settings: Settings, account_id: str, cert_name: str) -> Pat
     return account_path(settings, account_id) / "certificates" / f"{cert_name}.crt"
 
 
+def protect_directory(settings: Settings) -> None:
+    """Private keys: no access for other users. Existing volumes may still have mode 0755."""
+    if not settings.lego_path.is_dir():
+        return
+    try:
+        settings.lego_path.chmod(0o700)
+    except OSError as exc:
+        log.warning("could not restrict the access to %s: %s", settings.lego_path, exc.strerror)
+
+
 # Everything lego may write for one certificate (cmd/internal/storage in lego 5.10).
 _CERTIFICATE_SUFFIXES = (".crt", ".issuer.crt", ".key", ".json", ".pem", ".pfx")
+
+
+def colliding_names(cert_name: str) -> set[str]:
+    """Names of certificates that would share a file with this one, e.g. ``x`` and ``x.issuer``."""
+    extras = {
+        longer.removesuffix(shorter)
+        for longer in _CERTIFICATE_SUFFIXES
+        for shorter in _CERTIFICATE_SUFFIXES
+        if longer != shorter and longer.endswith(shorter)
+    }
+    names = {cert_name + extra for extra in extras}
+    return names | {cert_name.removesuffix(extra) for extra in extras if cert_name.endswith(extra)}
 
 
 def remove_certificate_files(settings: Settings, account_id: str, cert_name: str) -> None:

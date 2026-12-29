@@ -10,6 +10,13 @@ from certsilo.secrets.registry import all_backend_classes, get_backend_class
 PAT = "pst_" + "a" * 64 + "::" + "S2V5LWtleQ"
 
 
+def test_token_with_a_line_break_is_refused():
+    backend = get_backend_class("proton_pass")
+    backend.from_dict({"personal_access_token": PAT})
+    with pytest.raises(SecretBackendError):
+        backend.from_dict({"personal_access_token": PAT + "\n"})
+
+
 def test_all_providers_registered():
     types = {cls.type for cls in all_backend_classes()}
     assert types == {"proton_pass", "gcp_secret_manager", "onepassword", "bitwarden"}
@@ -30,7 +37,7 @@ CASES = {
     "gcp_secret_manager": (
         {"service_account_json": "{}"},
         ["projects/p/secrets/s/versions/latest", "projects/p/secrets/s/versions/3"],
-        ["projects/p/secrets/s", "secrets/s/versions/1"],
+        ["projects/p/secrets/s", "secrets/s/versions/1", "projects/p/secrets/s/versions/1\n"],
     ),
     "onepassword": (
         {"service_account_token": "ops_x"},

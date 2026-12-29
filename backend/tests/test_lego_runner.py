@@ -13,6 +13,7 @@ from certsilo.lego.runner import (
     _run,
     build_command,
     build_env,
+    protect_directory,
     revoke_with_lego,
     run_lego,
 )
@@ -67,6 +68,21 @@ def test_error_summary_reads_v5_json_logs_from_stdout():
     assert LegoResult(1, out, "").error_summary() == "obtain certificate: cloudflare: no zone"
     assert LegoResult(1, "", "boom").error_summary() == "boom"
     assert LegoResult(2, "", "").error_summary() == "lego exited with code 2"
+
+
+def test_directory_is_private(tmp_path, monkeypatch, caplog):
+    settings = Settings(encryption_key="x" * 16, lego_path=tmp_path / "lego")
+    protect_directory(settings)  # does not exist: nothing to do
+    settings.lego_path.mkdir(mode=0o755)
+    protect_directory(settings)
+    assert settings.lego_path.stat().st_mode & 0o777 == 0o700
+
+    def _fail(*_args):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "chmod", _fail)
+    protect_directory(settings)
+    assert "could not restrict" in caplog.text
 
 
 def test_timeout_keeps_the_output():

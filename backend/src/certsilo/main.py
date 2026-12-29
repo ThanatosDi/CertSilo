@@ -10,6 +10,7 @@ from certsilo.auth import AuthBusyError, dummy_hash
 from certsilo.bootstrap import init_cipher
 from certsilo.config import get_settings
 from certsilo.db import SessionLocal
+from certsilo.lego.runner import protect_directory
 from certsilo.migrate import upgrade_db
 from certsilo.models import User
 from certsilo.security import SecurityMiddleware
@@ -32,6 +33,7 @@ async def lifespan(_app: FastAPI):
                 "(Docker: docker compose exec certsilo certsilo user create <username>)"
             )
     dummy_hash()
+    protect_directory(settings)
     if settings.cookie_secure and not settings.forwarded_allow_ips:
         logger.warning(
             "CERTSILO_FORWARDED_ALLOW_IPS is not set. Behind a TLS reverse proxy, all users then "

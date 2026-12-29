@@ -40,7 +40,7 @@ services:
       redis:
         condition: service_started
     ports:
-      - "8080:8000"
+      - "127.0.0.1:8080:8000"
     volumes:
       - lego-data:/data/lego
       # Proton Pass (optional): mount a Linux pass-cli build at CERTSILO_PROTON_PASS_BIN

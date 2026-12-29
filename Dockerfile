@@ -50,7 +50,7 @@ COPY --from=web /app/dist /app/static
 RUN useradd --system --uid 10001 certsilo \
     && mkdir -p /data/lego /data/proton-pass \
     && chown -R certsilo /data \
-    && chmod 0700 /data/proton-pass
+    && chmod 0700 /data/lego /data/proton-pass
 USER certsilo
 EXPOSE 8000
 # Behind a TLS-terminating proxy, set CERTSILO_FORWARDED_ALLOW_IPS to its address.

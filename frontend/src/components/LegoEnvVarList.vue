@@ -30,7 +30,7 @@ const groups = computed(() =>
             class="underline"
             :href="`https://go-acme.github.io/lego/dns/${provider.code}/`"
             target="_blank"
-            rel="noopener"
+            rel="noopener noreferrer"
             >{{ t('dns.envDocs') }}</a
           >
         </template>
