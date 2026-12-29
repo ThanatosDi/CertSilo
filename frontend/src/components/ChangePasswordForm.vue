@@ -35,6 +35,11 @@ async function submit() {
     })
     if (err) {
       error.value = errorMessage(err)
+      if (error.value === 'two-factor code required' && auth.user) {
+        // Turned on in another session since this page was opened: show the field.
+        auth.user.two_factor_enabled = true
+        error.value = t('twoFactor.enterCode')
+      }
       return
     }
     form.value = empty()
