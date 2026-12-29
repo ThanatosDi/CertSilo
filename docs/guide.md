@@ -187,6 +187,7 @@ CERTSILO_OUTBOUND_ALLOW_HOSTS=step-ca.internal,192.168.1.20
 ```
 
 - 可填主機名稱、IP 或 CIDR，以逗號分隔，不含 `https://` 與埠號。主機名稱要完全相同，不包含子網域。
+- 填主機名稱等於信任它的 DNS：之後解析到哪個 IP 都不再檢查。IP 固定時，建議改填 IP 或 CIDR。
 - 自訂 CA 與 Bitwarden 必須使用 HTTPS，只有列在這裡的 Bitwarden 可以使用 HTTP。
 - **從舊版升級**：已儲存的內網網址也會檢查。升級前先加入這個設定，否則相關的簽發、認證讀取與通知會失敗。
 - DNS Provider 的 endpoint 不檢查，只有管理員能設定。

@@ -142,7 +142,9 @@ class Settings(DatabaseSettings):
     @classmethod
     def _allowed_hosts(cls, v: str | list[str]) -> list[str]:
         if isinstance(v, str):
-            v = json.loads(v) if v.lstrip().startswith("[") else v.split(",")
+            v = json.loads(v) if v.lstrip().startswith(("[", "{")) else v.split(",")
+        if not isinstance(v, list) or not all(isinstance(entry, str) for entry in v):
+            raise ValueError("must be host names separated by commas, or a JSON list of them")
         return [parse_allowed(entry) for entry in v if entry.strip()]
 
     @field_validator("forwarded_allow_ips")

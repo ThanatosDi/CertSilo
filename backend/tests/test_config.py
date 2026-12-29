@@ -115,7 +115,9 @@ def test_outbound_allow_hosts(monkeypatch, value, expected):
     assert Settings().outbound_allow_hosts == expected
 
 
-@pytest.mark.parametrize("value", ["*", "https://ca.internal", "ca.internal:443", "[broken"])
+@pytest.mark.parametrize(
+    "value", ["*", "https://ca.internal", "ca.internal:443", "[broken", "[1]", '{"a": 1}']
+)
 def test_unusable_outbound_allow_hosts(monkeypatch, value):
     monkeypatch.setenv("CERTSILO_OUTBOUND_ALLOW_HOSTS", value)
     with pytest.raises(ValidationError, match="outbound_allow_hosts"):
