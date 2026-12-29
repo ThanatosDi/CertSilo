@@ -28,6 +28,12 @@ async def lifespan(_app: FastAPI):
                 "No users yet. Create one with: certsilo user create <username> "
                 "(Docker: docker compose exec certsilo certsilo user create <username>)"
             )
+    if settings.cookie_secure and not settings.forwarded_allow_ips:
+        logger.warning(
+            "CERTSILO_FORWARDED_ALLOW_IPS is not set. Behind a TLS reverse proxy, all users then "
+            "share the proxy's IP address in the login throttling and the audit log. "
+            "Set it to the address of the proxy."
+        )
     yield
 
 

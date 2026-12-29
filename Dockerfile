@@ -53,6 +53,6 @@ RUN useradd --system --uid 10001 certsilo \
     && chmod 0700 /data/proton-pass
 USER certsilo
 EXPOSE 8000
-# Behind a TLS-terminating proxy, add --proxy-headers --forwarded-allow-ips=<proxy ip>.
+# Behind a TLS-terminating proxy, set CERTSILO_FORWARDED_ALLOW_IPS to its address.
 # (extra arguments of certsilo.serve are passed to uvicorn).
 CMD ["python", "-m", "certsilo.serve"]

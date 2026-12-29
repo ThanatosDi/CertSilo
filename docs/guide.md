@@ -9,6 +9,7 @@
 - [一般設定](#一般設定)
 - [Audit log](#audit-log)
 - [密碼與加密金鑰](#密碼與加密金鑰)
+- [反向 proxy](#反向-proxy)
 - [資料庫與 container](#資料庫與-container)
 
 ## 帳號與登入
@@ -211,6 +212,24 @@ image 不含 `pass-cli`，要自行下載並 mount：
 ### 不使用 Compose
 
 `certsilo` 可讀取 `/run/secrets/certsilo_<設定名稱>`，例如 `certsilo_encryption_key`、`certsilo_database_password`、`certsilo_redis_password`。後兩者會填入 `CERTSILO_DATABASE_URL` 與 `CERTSILO_REDIS_URL`。同名的環境變數優先，即使是空字串。
+
+## 反向 proxy
+
+`CERTSILO_FORWARDED_ALLOW_IPS` 填反向 proxy 的 IP。CertSilo 只採用來自這些位址的 `X-Forwarded-For` 與 `X-Forwarded-Proto`，取得使用者的真實 IP。
+
+未設定時，所有使用者都會被當成 proxy 的 IP：任何人登入失敗 20 次就會讓全部使用者暫時無法登入，Audit log 也只會記錄 proxy 的 IP。此時啟動 log 會出現警告。
+
+- 只接受 IP 與 CIDR，多個以逗號分隔，例如 `172.18.0.1` 或 `172.18.0.0/16`。不接受主機名稱，也不接受 `*` 與 `0.0.0.0/0`，否則任何人都能偽造來源 IP。
+- 範圍越小越好：範圍內的任何主機或 container 都能偽造來源 IP。
+- proxy 直接在 Docker 主機執行時，container 看到的來源是 Docker network 的 gateway，不是 `127.0.0.1`。查詢方式（network 名稱用 `docker network ls` 確認）：
+
+  ```bash
+  docker network inspect certsilo_default --format '{{(index .IPAM.Config 0).Gateway}}'
+  ```
+
+- 重新建立 network 後 gateway 可能改變。要固定的話，在 `compose.yml` 為 network 指定 subnet。
+- proxy 必須送出 `X-Forwarded-For`，例如 nginx 的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。
+- 以前在 `command` 加上 `--proxy-headers --forwarded-allow-ips=…` 的做法仍可使用，並優先於這個設定，但啟動時仍會出現警告。
 
 ## 資料庫與 container
 
