@@ -13,7 +13,7 @@ docker compose -f compose.dev.yml up -d --build
 docker compose -f compose.dev.yml exec certsilo certsilo user create admin
 ```
 
-Web UI：http://localhost:8080 ，API 文件：http://localhost:8080/docs 。
+Web UI：http://localhost:8080 ，API 文件：http://localhost:8080/docs 。要用其他網址開啟（例如 `http://127.0.0.1:8080`）時，在 `.env` 修改 `CERTSILO_PUBLIC_URL`，否則登入與所有變更都會被拒絕（403）。
 
 ## 在本機執行
 
@@ -31,6 +31,8 @@ uv sync --all-extras
 export CERTSILO_ENCRYPTION_KEY=<與 .env 相同>
 export CERTSILO_DATABASE_PASSWORD=<.env 的 POSTGRES_PASSWORD>
 export CERTSILO_LEGO_PATH=/tmp/certsilo-lego
+export CERTSILO_PUBLIC_URL=http://localhost:5173   # 瀏覽器開啟的網址，這裡是 Vite
+export CERTSILO_ENABLE_DOCS=true                   # 提供 /docs 與 pnpm gen:api 需要的 /openapi.json
 
 uv run uvicorn certsilo.main:app --reload   # 啟動時自動執行 migration
 uv run celery -A certsilo.worker.celery_app worker --loglevel=info
@@ -48,7 +50,7 @@ pnpm dev
 
 ```bash
 cd frontend && pnpm build
-cd ../backend && CERTSILO_STATIC_DIR=../frontend/dist uv run uvicorn certsilo.main:app
+cd ../backend && CERTSILO_PUBLIC_URL=http://localhost:8000 CERTSILO_STATIC_DIR=../frontend/dist uv run uvicorn certsilo.main:app
 ```
 
 ## 測試
@@ -102,7 +104,7 @@ act pull_request -W .github/workflows/image.yml -j test
 
 ## 常見修改
 
-- **後端 API 變更後**：啟動後端，在 `frontend` 執行 `pnpm gen:api`，重新產生 TypeScript 型別。
+- **後端 API 變更後**：啟動後端（要設定 `CERTSILO_ENABLE_DOCS=true`），在 `frontend` 執行 `pnpm gen:api`，重新產生 TypeScript 型別。
 - **資料庫 model 變更後**：在 `backend` 執行 `uv run alembic revision --autogenerate -m "<說明>"`，並檢查產生的檔案。PostgreSQL 測試會比對 model 與 migration。
 - **新增介面文字**：`frontend/src/locales/` 的兩個語系檔都要加，缺少或打錯的 key 會在型別檢查時報錯。
 - **新增 Secret Manager**：在 `backend/src/certsilo/secrets/providers/` 新增模組，繼承 `ExternalSecretBackend` 並加上 `@register`，再於該目錄的 `__init__.py` import。使用 SDK 時設定 `distribution`（PyPI 套件名），系統總覽才會顯示版本。
@@ -122,7 +124,8 @@ act pull_request -W .github/workflows/image.yml -j test
 
 - Cookie 只放隨機 token（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`），資料庫只存 SHA-256。
 - 密碼以 Argon2id 雜湊，同時最多計算 4 個（每個使用 64 MiB）。登入時驗證密碼不佔用資料庫連線，之後才以 advisory lock 依序計算失敗次數。TOTP 金鑰加密儲存，備用碼只存 SHA-256。
-- `/api/*` 都需要登入，例外為 `/api/health`、`/api/auth/login`、`/api/auth/logout`、`/api/auth/passkeys/config`、`/api/auth/passkeys/login/options` 與 `/api/auth/passkeys/login`。`/docs` 與 `/openapi.json` 只有 API 結構，不需登入。
+- `/api/*` 都需要登入，例外為 `/api/health`、`/api/auth/login`、`/api/auth/logout`、`/api/auth/passkeys/config`、`/api/auth/passkeys/login/options` 與 `/api/auth/passkeys/login`。`/docs`、`/redoc` 與 `/openapi.json` 只有 API 結構，不需登入，預設關閉（`CERTSILO_ENABLE_DOCS`）。
+- `security.py` 對所有回應加上安全標頭與 CSP，並拒絕其他網站（包含同網域的其他子網域）送出的變更請求：`Origin` 必須等於 `CERTSILO_PUBLIC_URL`，未設定時必須與 `Host` 相同。不是瀏覽器的用戶端不送 `Origin`，不受影響。
 - Audit log 與變更在同一個 transaction 寫入，`detail` 只記名稱與欄位名。被限制次數擋下的嘗試，每個時段只記錄第一筆。
 
 ## 加密設計

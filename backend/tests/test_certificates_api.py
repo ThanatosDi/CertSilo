@@ -6,9 +6,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
+from sqlalchemy.event import listen
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from certsilo.api.certificates import _is_running
 from certsilo.api.deps import get_auditor, require_user
 from certsilo.audit import CLI, Auditor
 from certsilo.config import get_settings
@@ -168,11 +170,22 @@ def test_custom_ca_needs_an_administrator(ctx):
         assert ctx.client.post("/api/acme-accounts", json=body).status_code == code
 
 
+def _finish(ctx, cert, **values):
+    """What the task does at the end."""
+    row = ctx.session.get(Certificate, uuid.UUID(cert["id"]))
+    for name, value in ({"status": CertificateStatus.VALID} | values).items():
+        setattr(row, name, value)
+    ctx.session.commit()
+    return row
+
+
 def test_dry_run_first_then_issue(ctx):
     cert = _create(ctx, dry_run=True).json()
     assert (cert["status"], cert["dry_run_status"]) == ("draft", "pending")
     assert (ctx.dry_runs, ctx.queued) == ([(cert["id"],)], [])
 
+    assert ctx.client.post(f"/api/certificates/{cert['id']}/renew").status_code == 409
+    _finish(ctx, cert, status=CertificateStatus.DRAFT, dry_run_status="passed")
     assert ctx.client.post(f"/api/certificates/{cert['id']}/renew").status_code == 202
     assert ctx.queued == [(cert["id"],)]
     assert ctx.client.get("/api/certificates").json()[0]["status"] == "pending"
@@ -180,10 +193,54 @@ def test_dry_run_first_then_issue(ctx):
 
 def test_dry_run_of_existing_certificate_keeps_its_status(ctx):
     cert = _create(ctx).json()
-    assert ctx.client.post(f"/api/certificates/{cert['id']}/dry-run").status_code == 202
+    url = f"/api/certificates/{cert['id']}/dry-run"
+    assert ctx.client.post(url).status_code == 409  # being issued
+    _finish(ctx, cert)
+    assert ctx.client.post(url).status_code == 202
     [after] = ctx.client.get("/api/certificates").json()
-    assert (after["status"], after["dry_run_status"]) == ("pending", "pending")
+    assert (after["status"], after["dry_run_status"]) == ("valid", "pending")
+    assert ctx.client.post(url).status_code == 409
+    assert len(ctx.dry_runs) == 1
     assert ctx.client.post(f"/api/certificates/{uuid.uuid4()}/dry-run").status_code == 404
+
+
+def test_renew_only_once_at_a_time(ctx):
+    cert = _create(ctx).json()
+    url = f"/api/certificates/{cert['id']}/renew"
+    assert ctx.client.post(url).status_code == 409  # being issued
+    # Unchanged for a day: the time of the request must count, not the last change.
+    old = datetime.now(UTC) - timedelta(days=1)
+    not_after = datetime(2030, 1, 1, tzinfo=UTC)
+    row = _finish(ctx, cert, not_after=not_after, updated_at=old)
+    ctx.queued.clear()
+    assert ctx.client.post(url).status_code == 202
+    ctx.session.refresh(row)
+    assert (row.status, row.not_after.year) == (CertificateStatus.PENDING, 2030)
+    assert _is_running(row, SimpleNamespace(lego_timeout_seconds=600))
+    assert ctx.client.post(url).status_code == 409
+    assert len(ctx.queued) == 1
+
+    # A lost task: also possible again if the status stays the same.
+    _finish(ctx, cert, status=CertificateStatus.PENDING, updated_at=old)
+    assert ctx.client.post(url).status_code == 202
+    assert ctx.client.post(url).status_code == 409
+
+
+def test_renewal_that_cannot_be_queued(ctx, monkeypatch):
+    cert = _create(ctx).json()
+    _finish(ctx, cert)
+
+    def _fail(*_args, **_kwargs):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr("certsilo.api.certificates.obtain_certificate.delay", _fail)
+    assert ctx.client.post(f"/api/certificates/{cert['id']}/renew").status_code == 503
+    [after] = ctx.client.get("/api/certificates").json()
+    assert after["status"] == "failed" and "could not queue" in after["last_error"]
+    log = ctx.session.scalars(
+        select(AuditLog).where(AuditLog.action == "certificate.renew_request")
+    ).one()
+    assert not log.success
 
 
 def test_deleting_dns_provider_keeps_certificate_but_blocks_renewal(ctx):
@@ -242,6 +299,67 @@ def test_delete_certificate_removes_only_its_files(ctx):
     assert ctx.client.get("/api/certificates").json() == []
     assert ctx.client.delete(url).status_code == 404
     assert _create(ctx).status_code == 201  # the name is free again
+
+
+def test_delete_waits_for_a_running_renewal(ctx, monkeypatch):
+    """Its status is still valid; only the lock shows it."""
+    cert = _create(ctx).json()
+    _finish(ctx, cert)
+    monkeypatch.setattr(
+        "certsilo.api.certificates.issuance_lock", lambda *_args: nullcontext(False)
+    )
+    assert ctx.client.delete(f"/api/certificates/{cert['id']}").status_code == 409
+    assert len(ctx.client.get("/api/certificates").json()) == 1
+
+
+def test_files_are_deleted_under_the_lock_after_the_commit(ctx, monkeypatch, caplog):
+    cert = _create(ctx).json()
+    _finish(ctx, cert)
+    events = []
+
+    @contextmanager
+    def _lock(*_args):
+        events.append("lock")
+        yield True
+        events.append("unlock")
+
+    def _remove(*_args):
+        events.append("files")
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("certsilo.api.certificates.issuance_lock", _lock)
+    monkeypatch.setattr("certsilo.api.certificates.remove_certificate_files_everywhere", _remove)
+    listen(ctx.session, "after_commit", lambda _session: events.append("commit"))
+    assert ctx.client.delete(f"/api/certificates/{cert['id']}").status_code == 204
+    assert events == ["lock", "commit", "files", "unlock"]
+    assert "could not delete the files" in caplog.text
+
+    # Those files must not become part of a new certificate with the same name.
+    assert _create(ctx).status_code == 500
+    ctx.session.rollback()  # as at the end of a real request
+    assert ctx.client.get("/api/certificates").json() == []
+
+
+def test_new_certificate_does_not_take_over_old_files(ctx):
+    directory = _write_files(ctx, ctx.body["acme_account_id"])
+    assert _create(ctx).status_code == 201
+    assert list(directory.iterdir()) == []
+
+
+def test_account_files_are_deleted_after_the_commit(ctx, monkeypatch, caplog):
+    account = ctx.body["acme_account_id"]
+    (ctx.lego / account).mkdir()
+    events = []
+
+    def _fail(_path):
+        events.append("files")
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("certsilo.api.certificates.shutil.rmtree", _fail)
+    listen(ctx.session, "after_commit", lambda _session: events.append("commit"))
+    assert ctx.client.delete(f"/api/acme-accounts/{account}").status_code == 204
+    assert events == ["commit", "files"]
+    assert "could not delete the files" in caplog.text
 
 
 def test_lost_task_does_not_block_deletion_forever(ctx):

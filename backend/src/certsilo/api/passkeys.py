@@ -136,16 +136,20 @@ def add_passkey(
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
+    settings: SettingsDep,
     audit: AuditDep,
     origin: OriginDep,
     challenge: Challenge = None,
 ):
+    confirm.lock(session, user)
+    confirm.check_throttle(session, user, audit, settings, auth.PASSKEY_ADD)
     try:
-        passkey = passkeys.finish_registration(
-            session, user, cipher, origin, challenge, body.credential, body.name
-        )
+        # A savepoint: a full rollback would release the lock before the failure is counted.
+        with session.begin_nested():
+            passkey = passkeys.finish_registration(
+                session, user, cipher, origin, challenge, body.credential, body.name
+            )
     except passkeys.PasskeyError as exc:
-        session.rollback()
         confirm.fail(session, user, audit, auth.PASSKEY_ADD, str(exc), INVALID_PASSKEY)
     audit.record(
         auth.PASSKEY_ADD, target_type="passkey", target_id=passkey.id, detail={"name": passkey.name}

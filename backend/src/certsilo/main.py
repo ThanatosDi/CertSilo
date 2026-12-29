@@ -12,6 +12,7 @@ from certsilo.config import get_settings
 from certsilo.db import SessionLocal
 from certsilo.migrate import upgrade_db
 from certsilo.models import User
+from certsilo.security import SecurityMiddleware
 from certsilo.spa import mount_spa
 
 logger = logging.getLogger("uvicorn.error")
@@ -40,7 +41,14 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="CertSilo", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="CertSilo",
+    version="0.1.0",
+    lifespan=lifespan,
+    # None also turns off /docs and /redoc.
+    openapi_url="/openapi.json" if get_settings().enable_docs else None,
+)
+app.add_middleware(SecurityMiddleware, settings=get_settings())
 app.include_router(api_router)
 
 

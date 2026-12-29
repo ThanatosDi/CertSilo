@@ -253,6 +253,8 @@ CERTSILO_OUTBOUND_ALLOW_HOSTS=step-ca.internal,192.168.1.20
   ```
 
 - 重新建立 network 後 gateway 可能改變。要固定的話，在 `compose.yml` 為 network 指定 subnet。
+- proxy 必須保留原本的 `Host`，例如 nginx 的 `proxy_set_header Host $host;`（埠號不是 443 時用 `$http_host`），或設定 `CERTSILO_PUBLIC_URL`。兩者都沒有時，登入與所有變更都會被拒絕（403）。
+- 設定了 `CERTSILO_PUBLIC_URL` 時，只能從該網址操作；從其他網址或 IP 開啟時，登入與變更會被拒絕。
 - proxy 必須送出 `X-Forwarded-For`，例如 nginx 的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。
 - 以前在 `command` 加上 `--proxy-headers --forwarded-allow-ips=…` 的做法仍可使用，並優先於這個設定，但啟動時仍會出現警告。
 
