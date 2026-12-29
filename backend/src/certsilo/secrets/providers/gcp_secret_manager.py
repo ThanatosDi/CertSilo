@@ -6,12 +6,11 @@ import re
 from pydantic import BaseModel, SecretStr
 
 from certsilo.secrets.base import (
-    SEE_LOG,
     ExternalSecretBackend,
     InvalidSecretRef,
     SecretBackendError,
     SecretResolveError,
-    log_failure,
+    failure,
 )
 from certsilo.secrets.registry import register
 
@@ -37,10 +36,7 @@ class GcpSecretManagerBackend(ExternalSecretBackend):
         """Only the type for the user; the reason goes to the log, without the key."""
         key = self.credentials.service_account_json.get_secret_value()
         private_key = str(json.loads(key).get("private_key", ""))
-        log_failure(
-            what, f"{type(exc).__name__}: {exc}", [key, private_key, *private_key.split("\n")]
-        )
-        return f"{what}: {type(exc).__name__} {SEE_LOG}"
+        return failure(what, exc, [key, private_key, *private_key.split("\n")])
 
     def _client(self):
         from google.cloud import secretmanager

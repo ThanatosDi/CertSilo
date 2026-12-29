@@ -13,9 +13,13 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from base64 import b64encode, urlsafe_b64encode
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import permutations
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 from cryptography import x509
 
@@ -167,6 +171,24 @@ def build_env(dns_env: dict[str, str], eab_hmac: str | None = None) -> dict[str,
     return env
 
 
+def _mask(text: str, secrets: Iterable[str]) -> str:
+    """Hide ``secrets``: the output is stored and shown, and errors may repeat a request."""
+    secrets = set(secrets)
+    # Basic auth: which ones are the user name and the password is not known.
+    logins = (f"{user}:{password}" for user, password in permutations(secrets, 2))
+    forms = set()
+    for secret in (*secrets, *logins):
+        raw = secret.encode()
+        # As it is, in a URL, in JSON (the log of lego) and in Base64, e.g. for Basic auth.
+        forms |= {secret, quote(secret, safe=""), quote_plus(secret), json.dumps(secret)[1:-1]}
+        forms |= {json.dumps(secret, ensure_ascii=False)[1:-1]}
+        forms |= {f(raw).decode().rstrip("=") for f in (b64encode, urlsafe_b64encode)}
+    # Shorter ones would hide ordinary text. The longest first, as one may contain another.
+    for form in sorted((f for f in forms if len(f) >= 4), key=len, reverse=True):
+        text = text.replace(form, "***")
+    return text
+
+
 def run_lego(
     settings: Settings,
     req: LegoRunRequest,
@@ -174,8 +196,12 @@ def run_lego(
     eab_hmac: str | None = None,
 ) -> LegoResult:
     account_path(settings, req.account_id).mkdir(parents=True, exist_ok=True, mode=0o700)
-    return _run(
+    result = _run(
         build_command(settings, req), build_env(dns_env, eab_hmac), settings.lego_timeout_seconds
+    )
+    secrets = [value for value in (*dns_env.values(), eab_hmac) if value]
+    return LegoResult(
+        result.returncode, _mask(result.stdout, secrets), _mask(result.stderr, secrets)
     )
 
 

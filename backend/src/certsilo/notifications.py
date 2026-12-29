@@ -206,8 +206,9 @@ def _redact(message: str, url: str) -> str:
     parts = {url, *re.split(r"[/:@?&=#,]+", rest)}
     parts |= {unquote(part) for part in parts}
     parts |= {quote(part, safe="") for part in parts}
-    if "@" in rest:
-        userinfo = unquote(rest.rpartition("@")[0])
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in authority:  # not an @ in the path or in ?to=me@example.com
+        userinfo = unquote(authority.rpartition("@")[0])
         parts.add(base64.b64encode(userinfo.encode()).decode())
     for part in sorted(parts, key=len, reverse=True):
         if len(part) < 3:

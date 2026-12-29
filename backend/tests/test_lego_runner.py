@@ -1,6 +1,9 @@
+import json
 import subprocess
 import sys
+from base64 import b64encode
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 import pytest
 
@@ -11,6 +14,7 @@ from certsilo.lego.runner import (
     build_command,
     build_env,
     revoke_with_lego,
+    run_lego,
 )
 
 SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
@@ -71,6 +75,39 @@ def test_timeout_keeps_the_output():
     assert not result.ok
     assert result.stdout.strip() == "started"
     assert "timed out" in result.error_summary()
+
+
+def test_output_does_not_contain_the_secrets(monkeypatch, tmp_path):
+    secret, hmac = 'p@ss/w "ord"+1', "EABHMAC-secret_value"
+    long, short = "TOKEN-and-more", "TOKEN"
+    text = "\n".join(
+        [
+            f"plain {secret}",
+            f"query {quote(secret, safe='')} {quote_plus(secret)}",
+            f"basic {b64encode(secret.encode()).decode()}",
+            f"basic {b64encode(f'{long}:{secret}'.encode()).decode()}",
+            json.dumps({"level": "ERROR", "error": f"login {secret} failed"}),
+            f"hmac {hmac}, {long}, {short}, ttl 120",
+        ]
+    )
+    monkeypatch.setattr(
+        subprocess, "run", lambda c, **_: subprocess.CompletedProcess(c, 1, text, text)
+    )
+    req = LegoRunRequest("acc1", "a@example.com", "letsencrypt", "x", ["example.com"], "cloudflare")
+    settings = Settings(encryption_key="x" * 16, lego_path=tmp_path)
+    dns_env = {"PASSWORD": secret, "A": short, "B": long, "TTL": "120", "EMPTY": ""}
+    result = run_lego(settings, req, dns_env, hmac)
+    expected = [
+        "plain ***",
+        "query *** ***",
+        "basic ***",
+        "basic ***",
+        '{"level": "ERROR", "error": "login *** failed"}',
+        "hmac ***, ***, ***, ttl 120",
+    ]
+    assert result.stdout.replace("***==", "***").replace("***=", "***").splitlines() == expected
+    assert result.stderr == result.stdout
+    assert result.error_summary() == "login *** failed\nlogin *** failed"
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,5 @@
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -54,6 +55,88 @@ def test_validate_ref(type_):
     for ref in bad:
         with pytest.raises(InvalidSecretRef):
             backend.validate_ref(ref)
+
+
+def _bitwarden(monkeypatch, secrets=None, login=None):
+    """With a fake SDK. ``secrets`` and ``login`` are called as in the SDK."""
+
+    class Client:
+        def __init__(self, _settings):
+            pass
+
+        def auth(self):
+            return SimpleNamespace(login_access_token=login or (lambda _token: None))
+
+        def secrets(self):
+            return SimpleNamespace(get=secrets)
+
+    sdk = SimpleNamespace(
+        BitwardenClient=Client,
+        DeviceType=SimpleNamespace(SDK="sdk"),
+        client_settings_from_dict=lambda values: values,
+    )
+    monkeypatch.setitem(sys.modules, "bitwarden_sdk", sdk)
+    credentials = {"access_token": "0.some-id.CLIENTSECRET:ENCRYPTIONKEY"}
+    return get_backend_class("bitwarden").from_dict(credentials)
+
+
+def _onepassword(monkeypatch, resolve=None, login=None):
+    async def _authenticate(auth, **_kwargs):
+        if login:
+            login(auth)
+
+        async def _resolve(ref):
+            return resolve(ref)
+
+        async def _list():
+            raise PermissionError(f"no access with {auth}")
+
+        return SimpleNamespace(
+            secrets=SimpleNamespace(resolve=_resolve), vaults=SimpleNamespace(list=_list)
+        )
+
+    client = SimpleNamespace(Client=SimpleNamespace(authenticate=_authenticate))
+    monkeypatch.setitem(sys.modules, "onepassword", SimpleNamespace(client=client))
+    monkeypatch.setitem(sys.modules, "onepassword.client", client)
+    return get_backend_class("onepassword").from_dict({"service_account_token": "ops_TOKEN"})
+
+
+def _fail(*args, **_kwargs):
+    raise ConnectionError(f"500 for {args}: CLIENTSECRET ENCRYPTIONKEY internal.example")
+
+
+@pytest.mark.parametrize(
+    ("make", "ref"),
+    [
+        (_bitwarden, "3f2a7c1e-0b9d-4c8e-9a51-6d2e8f4b7a10"),
+        (_onepassword, "op://Infra/Cloudflare/credential"),
+    ],
+)
+def test_failures_only_name_the_type(monkeypatch, caplog, make, ref):
+    """The text of the SDK may hold addresses or parts of the token; it goes to the log."""
+    message = r"ConnectionError \(see the container log\)$"
+    with pytest.raises(SecretBackendError, match="login failed: " + message):
+        make(monkeypatch, login=_fail).resolve(ref)
+    with pytest.raises(SecretBackendError, match=f"cannot read .*{ref}: {message}"):
+        make(monkeypatch, _fail).resolve(ref)
+    assert "500 for" in caplog.text and "internal.example" in caplog.text
+    assert "TOKEN" not in caplog.text
+    if make is _bitwarden:
+        assert "CLIENTSECRET" not in caplog.text and "ENCRYPTIONKEY" not in caplog.text
+
+
+def test_onepassword_sdk_cannot_be_loaded(monkeypatch, caplog):
+    backend = _onepassword(monkeypatch)
+    monkeypatch.setitem(sys.modules, "onepassword.client", None)
+    for call in (backend.health_check, lambda: backend.resolve("op://v/i/f")):
+        with pytest.raises(SecretBackendError, match=r"^1Password: ModuleNotFoundError \(see"):
+            call()
+
+
+def test_onepassword_health_check(monkeypatch, caplog):
+    with pytest.raises(SecretBackendError, match="cannot list the vaults: PermissionError"):
+        _onepassword(monkeypatch).health_check()
+    assert "no access with <hidden>" in caplog.text
 
 
 def _gcp(key: str):

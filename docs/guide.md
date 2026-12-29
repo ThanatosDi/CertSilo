@@ -144,7 +144,8 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 
 - 外部 Secret Manager 先在「系統設定 → Secret Managers」新增，連線認證加密儲存。CertSilo 只會讀取，請只給讀取權限。
 - 儲存 DNS Provider 時會讀取一次新增或變更的項目，確認可用。
-- 不支援 `exec`、`manual` 與 `*_FILE` 變數。
+- 不支援 `exec`、`manual`，以及讓 lego 讀寫伺服器檔案的變數（`*_FILE`、`*_PATH`、`AKAMAI_EDGERC` 等），避免藉此讀取其他檔案。因此只接受金鑰檔案的 TransIP 無法使用；Oracle Cloud 要改用 instance principal，ACME-DNS 要改用 `ACME_DNS_STORAGE_BASE_URL`。
+- **從舊版升級**：已儲存的 DNS Provider 含有這類變數時，簽發與續期會失敗並列出變數名稱，要編輯該 DNS Provider 移除。
 - 認證存在資料庫時，變更 endpoint、region 等會影響連線目標的欄位，需重新輸入其他認證。
 - 刪除 DNS Provider 後，使用它的憑證會保留但無法續期。編輯憑證改選其他 DNS Provider 即可恢復。
 
