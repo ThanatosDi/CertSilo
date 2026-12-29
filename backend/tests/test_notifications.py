@@ -5,8 +5,10 @@ import threading
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from ipaddress import ip_address
 from types import SimpleNamespace
 
+import apprise
 import pytest
 from celery.exceptions import Retry
 from fastapi.testclient import TestClient
@@ -14,7 +16,7 @@ from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from certsilo import notifications
+from certsilo import notifications, url_guard
 from certsilo.api.deps import get_auditor, require_user
 from certsilo.audit import CLI, Auditor
 from certsilo.config import Settings
@@ -40,9 +42,37 @@ FAILED, ISSUED = "certificate.failed", "certificate.issued"
 EXPIRING = "secret_manager.expiring"
 
 
+PUBLIC, PRIVATE = "93.184.215.14", "10.0.0.5"
+
+
+def _allow(monkeypatch, *hosts):
+    settings = Settings(encryption_key="x" * 16, outbound_allow_hosts=list(hosts))
+    monkeypatch.setattr(notifications, "get_settings", lambda: settings)
+
+
+@pytest.fixture(autouse=True)
+def names(monkeypatch):
+    """Host names that are looked up. No DNS: names with ``internal`` are private."""
+    seen = []
+
+    def _getaddrinfo(host, *_args, **_kwargs):
+        seen.append(host)
+        try:
+            address = str(ip_address(host))
+        except ValueError:
+            address = PRIVATE if "internal" in host else PUBLIC
+        return [(0, 0, 0, "", (address, 0))]
+
+    monkeypatch.setattr(
+        url_guard, "socket", SimpleNamespace(getaddrinfo=_getaddrinfo, SOCK_STREAM=1)
+    )
+    return seen
+
+
 @pytest.fixture
-def hook():
+def hook(monkeypatch):
     """A local webhook. ``json://`` in Apprise posts JSON to it."""
+    _allow(monkeypatch, "127.0.0.1")
     received = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,6 +83,8 @@ def hook():
             if out.wait:
                 out.wait.wait(10)
             self.send_response(out.status)
+            if out.location:
+                self.send_header("Location", out.location)
             self.end_headers()
 
         def log_message(self, *_args):
@@ -61,7 +93,7 @@ def hook():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"json://127.0.0.1:{server.server_port}/secret-path"
-    out = SimpleNamespace(url=url, received=received, status=200, wait=None)
+    out = SimpleNamespace(url=url, received=received, status=200, wait=None, location=None)
     out.started = threading.Event()
     yield out
     server.shutdown()
@@ -212,6 +244,96 @@ def test_local_files_cannot_be_read(tmp_path):
             notifications.service_name(f"{discord}?template={source}")
     with pytest.raises(notifications.InvalidNotificationUrl):
         notifications.service_name("syslog://")
+
+
+# --- internal addresses ----------------------------------------------------------
+
+DISCORD = "discord://123456789012345678/" + "t" * 60
+ZULIP_TOKEN = "a" * 32
+
+
+@pytest.mark.parametrize(
+    ("url", "target"),
+    [
+        ("json://hook.example/x", "hook.example"),
+        ("ntfy://topic", "ntfy.sh"),
+        ("ntfy://ntfy.example/topic", "ntfy.example"),
+        ("notica://abcdef", "notica.us"),
+        ("pushdeer://pushKey", "api2.pushdeer.com"),
+        ("stoat://" + "i" * 64 + "/chan", "api.stoat.chat"),
+        ("mailto://me:pw@gmail.com", "smtp.gmail.com"),
+        ("mailto://me:pw@mail.example?smtp=relay.example", "relay.example"),
+        (f"zulip://bot@org/{ZULIP_TOKEN}", "org.zulipchat.com"),
+        (f"zulip://bot@org.zulip.example/{ZULIP_TOKEN}", "org.zulip.example"),
+        (f"{DISCORD}?template=https://files.example/x.json", "files.example"),
+        ("acs://me@mail.example/a2V5/acs.example/to@mail.example", "acs.example"),
+    ],
+)
+def test_checked_host(names, url, target):
+    notifications.service_name(url)
+    assert names == [target]
+
+
+def test_provider_addresses_are_not_looked_up(names):
+    assert notifications.service_name(DISCORD) == "Discord"
+    assert notifications.service_name("tgram://123456789:" + "a" * 35 + "/123") == "Telegram"
+    assert names == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "json://10.0.0.1/secret-path",
+        "json://[::1]/secret-path",
+        "json://169.254.169.254/secret-path",
+        "ntfy://ntfy.internal/secret-path",
+        "mailto://me:secret-path@gmail.com?smtp=relay.internal",
+        f"zulip://secret-path@org.internal/{ZULIP_TOKEN}",
+        f"{DISCORD}?template=http://169.254.169.254/secret-path",
+        "acs://me@mail.example/a2V5/acs.internal/to@mail.example",
+    ],
+)
+def test_internal_address_is_refused(monkeypatch, url):
+    with pytest.raises(notifications.InvalidNotificationUrl, match="internal address") as exc:
+        notifications.service_name(url)
+    assert "secret-path" not in str(exc.value)
+    # The same check applies to stored URLs.
+    with pytest.raises(notifications.InvalidNotificationUrl):
+        notifications.send(url, "title", "body")
+    _allow(monkeypatch, "10.0.0.0/8", "::1", "169.254.169.254", "ntfy.internal", "acs.internal")
+    notifications.service_name(url)
+
+
+def test_redirects_are_not_followed(hook):
+    hook.status, hook.location = 307, hook.url.replace("secret-path", "other")
+    with pytest.raises(notifications.NotificationError):
+        notifications.send(hook.url, "title", "body")
+    assert len(hook.received) == 1
+
+
+def test_files_loaded_while_sending_are_checked():
+    """E.g. PGP keys, which are not an attribute of the service itself."""
+    files = apprise.AppriseAttachment("http://169.254.169.254/latest")
+    assert len(files) == 1
+    assert not files.sync()
+
+
+def test_unresolved_host_is_retried(monkeypatch):
+    def _fail(*_args, **_kwargs):
+        raise OSError
+
+    monkeypatch.setattr(url_guard.socket, "getaddrinfo", _fail)
+    with pytest.raises(notifications.InvalidNotificationUrl, match="cannot be resolved"):
+        notifications.service_name("json://hook.example/")
+    with pytest.raises(notifications.NotificationError, match="cannot be resolved"):
+        notifications.send("json://hook.example/", "title", "body")
+
+
+def test_hosted_schemes_exist():
+    """After an update of Apprise: check in its source where a renamed service connects to."""
+    known = set(apprise.NotificationManager().schemas())
+    assert known >= notifications.HOSTED_SCHEMES
+    assert set(notifications._DEFAULT_HOSTS) <= known - notifications.HOSTED_SCHEMES
 
 
 # --- API -------------------------------------------------------------------------

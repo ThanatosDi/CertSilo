@@ -5,9 +5,11 @@ Ref = secret UUID.
 """
 
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, SecretStr
+from pydantic import AfterValidator, BaseModel, SecretStr
 
+from certsilo.config import get_settings
 from certsilo.secrets.base import (
     ExternalSecretBackend,
     InvalidSecretRef,
@@ -15,6 +17,16 @@ from certsilo.secrets.base import (
     SecretResolveError,
 )
 from certsilo.secrets.registry import register
+from certsilo.url_guard import check_outbound_url
+
+
+def _check_url(url: str) -> str:
+    check_outbound_url(url, get_settings().outbound_allow_hosts)
+    return url
+
+
+# Checked whenever the model is built: when it is entered, and before every use.
+ServerUrl = Annotated[str, AfterValidator(_check_url)]
 
 
 class BitwardenCredentials(BaseModel):
@@ -22,8 +34,8 @@ class BitwardenCredentials(BaseModel):
     """Machine account access token with read access to the project holding the secrets."""
     # Defaults = US cloud. EU: https://api.bitwarden.eu / https://identity.bitwarden.eu.
     # Self-hosted: https://<host>/api and https://<host>/identity
-    api_url: str = "https://api.bitwarden.com"
-    identity_url: str = "https://identity.bitwarden.com"
+    api_url: ServerUrl = "https://api.bitwarden.com"
+    identity_url: ServerUrl = "https://identity.bitwarden.com"
 
 
 @register

@@ -690,7 +690,10 @@ export interface paths {
         /** List Accounts */
         get: operations["list_accounts_api_acme_accounts_get"];
         put?: never;
-        /** Create Account */
+        /**
+         * Create Account
+         * @description Only administrators may use another CA than the known ones: this server connects to it.
+         */
         post: operations["create_account_api_acme_accounts_post"];
         delete?: never;
         options?: never;

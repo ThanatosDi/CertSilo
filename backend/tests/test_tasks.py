@@ -87,6 +87,23 @@ def test_dry_run_uses_staging_and_leaves_certificate_alone(db, monkeypatch, resu
         assert (log.action, log.success) == ("certificate.dry_run", error is None)
 
 
+def test_internal_ca_never_reaches_lego(db, monkeypatch):
+    """Accounts stored before the API checked them."""
+
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    with db() as s:
+        s.query(AcmeAccount).one().server = "https://169.254.169.254/directory"
+        s.commit()
+    assert tasks.obtain_certificate(str(cert_id)) == "failed"
+    with db() as s:
+        error = s.get(Certificate, cert_id).last_error
+        assert error.startswith("ACME server:") and "internal address" in error
+
+
 def test_tasks_fail_cleanly_without_dns_provider(db):
     cert_id = _add(db, dns=False, status=CertificateStatus.PENDING)
     assert tasks.dry_run_certificate(str(cert_id)) == "failed"

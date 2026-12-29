@@ -4,14 +4,18 @@ A value can also come from a Docker secret, ``/run/secrets/certsilo_<setting>``;
 variable with the same name wins, even an empty one.
 """
 
+import json
 from functools import lru_cache
 from ipaddress import ip_address, ip_network
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import make_url
+
+from certsilo.url_guard import parse_allowed
 
 SECRETS_DIR = Path("/run/secrets")
 
@@ -76,6 +80,10 @@ class Settings(DatabaseSettings):
     # Older audit rows are deleted daily. 0 keeps them forever.
     audit_retention_days: int = Field(default=180, ge=0)
 
+    # Internal servers that may be contacted (custom CA, self-hosted Bitwarden, notifications):
+    # host names, IP addresses and CIDR ranges, separated by commas or as a JSON list.
+    outbound_allow_hosts: Annotated[list[str], NoDecode] = []
+
     # Built Vue SPA (frontend/dist). Served by FastAPI at "/" when set and it contains
     # index.html. Leave unset in local dev, where Vite serves the frontend.
     static_dir: Path | None = None
@@ -129,6 +137,13 @@ class Settings(DatabaseSettings):
         default_port = 443 if url.scheme == "https" else 80
         port = f":{url.port}" if url.port not in (None, default_port) else ""
         return f"{url.scheme}://{host}{port}"
+
+    @field_validator("outbound_allow_hosts", mode="before")
+    @classmethod
+    def _allowed_hosts(cls, v: str | list[str]) -> list[str]:
+        if isinstance(v, str):
+            v = json.loads(v) if v.lstrip().startswith("[") else v.split(",")
+        return [parse_allowed(entry) for entry in v if entry.strip()]
 
     @field_validator("forwarded_allow_ips")
     @classmethod

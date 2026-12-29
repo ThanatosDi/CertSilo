@@ -20,6 +20,29 @@ from pathlib import Path
 from cryptography import x509
 
 from certsilo.config import Settings
+from certsilo.url_guard import check_outbound_url
+
+# ``lego run --help``, 5.10. Other values are directory URLs.
+CA_SHORTCODES = frozenset(
+    (
+        "actalis",
+        "digicert",
+        "freessl",
+        "globalsign",
+        "googletrust",
+        "googletrust-staging",
+        "letsencrypt",
+        "letsencrypt-staging",
+        "litessl",
+        "peeringhub",
+        "sslcomecc",
+        "sslcomrsa",
+        "sectigo",
+        "sectigoev",
+        "sectigoov",
+        "zerossl",
+    )
+)
 
 
 @dataclass
@@ -58,6 +81,12 @@ class LegoResult:
                 errors.append(str(entry.get("error") or entry.get("msg")))
         text = "\n".join(errors) or (self.stderr.strip() or self.stdout.strip())
         return text[-limit:] or f"lego exited with code {self.returncode}"
+
+
+def check_ca(settings: Settings, server: str) -> None:
+    """Raise ``BlockedUrlError`` if ``server`` is a URL that must not be contacted."""
+    if server not in CA_SHORTCODES:
+        check_outbound_url(server, settings.outbound_allow_hosts)
 
 
 def account_path(settings: Settings, account_id: str) -> Path:
