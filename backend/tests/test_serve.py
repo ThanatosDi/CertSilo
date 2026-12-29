@@ -95,7 +95,7 @@ def test_uvicorn_understands_our_setting(peer, seen):
 def test_warning_without_proxy_setting(monkeypatch, caplog, cookie_secure, proxies, warned):
     settings = Settings(cookie_secure=cookie_secure, forwarded_allow_ips=proxies)
     monkeypatch.setattr(main, "get_settings", lambda: settings)
-    for name in ("upgrade_db", "init_cipher", "SessionLocal"):
+    for name in ("upgrade_db", "init_cipher", "SessionLocal", "dummy_hash"):
         monkeypatch.setattr(main, name, MagicMock())
 
     async def start():

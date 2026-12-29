@@ -121,7 +121,7 @@ act pull_request -W .github/workflows/image.yml -j test
 ## 認證與 session
 
 - Cookie 只放隨機 token（`HttpOnly`、`SameSite=Strict`，正式環境 `Secure`），資料庫只存 SHA-256。
-- 密碼以 Argon2id 雜湊。TOTP 金鑰加密儲存，備用碼只存 SHA-256。
+- 密碼以 Argon2id 雜湊，同時最多計算 4 個（每個使用 64 MiB）。登入時驗證密碼不佔用資料庫連線，之後才以 advisory lock 依序計算失敗次數。TOTP 金鑰加密儲存，備用碼只存 SHA-256。
 - `/api/*` 都需要登入，例外為 `/api/health`、`/api/auth/login`、`/api/auth/logout`、`/api/auth/passkeys/config`、`/api/auth/passkeys/login/options` 與 `/api/auth/passkeys/login`。`/docs` 與 `/openapi.json` 只有 API 結構，不需登入。
 - Audit log 與變更在同一個 transaction 寫入，`detail` 只記名稱與欄位名。被限制次數擋下的嘗試，每個時段只記錄第一筆。
 

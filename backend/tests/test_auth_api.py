@@ -1,7 +1,10 @@
 import json
+import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import BoundedSemaphore, Lock
 from types import SimpleNamespace
 
 import pyotp
@@ -31,7 +34,7 @@ SETTINGS = Settings(encryption_key="x" * 16, cookie_secure=False, login_max_fail
 @pytest.fixture(autouse=True)
 def fast_hasher(monkeypatch):
     monkeypatch.setattr(auth, "_hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
-    auth._dummy_hash.cache_clear()
+    auth.dummy_hash.cache_clear()
 
 
 @pytest.fixture
@@ -173,6 +176,107 @@ def test_login_throttled_after_max_failures(client, user, db):
     r = login(client)
     assert r.status_code == 429
     assert audit_rows(db, auth.LOGIN_ACTION)[-1].detail == {"reason": "throttled"}
+
+
+def test_password_is_checked_without_a_database_transaction(client, user, monkeypatch):
+    sessions, verify = [], auth.verify_password
+    throttled = auth.login_throttled
+
+    def _throttled(session, *args):
+        sessions.append(session)
+        return throttled(session, *args)
+
+    def _verify(*args):
+        assert not sessions[0].in_transaction()
+        return verify(*args)
+
+    monkeypatch.setattr(auth, "login_throttled", _throttled)
+    monkeypatch.setattr(auth, "verify_password", _verify)
+    assert login(client).status_code == 200
+    assert len(sessions) == 2  # the limit is checked before and after
+
+
+@pytest.mark.parametrize(
+    "change", [{"is_active": False}, {"password_hash": "another"}, {"id": uuid.uuid4()}]
+)
+def test_user_changed_while_the_password_was_checked(client, user, db, monkeypatch, change):
+    verify = auth.verify_password
+
+    def _verify(*args):
+        result = verify(*args)
+        with db() as s:
+            s.execute(update(User).values(**change))
+            s.commit()
+        return result
+
+    monkeypatch.setattr(auth, "verify_password", _verify)
+    assert login(client).status_code == 401
+    assert [r.success for r in audit_rows(db, auth.LOGIN_ACTION)] == [False]
+
+
+def test_limit_reached_while_the_password_was_checked(client, user, db, monkeypatch):
+    verify = auth.verify_password
+
+    def _verify(*args):
+        _fail(db, ip="testclient", count=SETTINGS.login_max_failures)
+        return verify(*args)
+
+    monkeypatch.setattr(auth, "verify_password", _verify)
+    r = login(client)
+    assert r.status_code == 429 and "set-cookie" not in r.headers
+
+
+def test_busy_password_check_is_refused_and_not_audited(client, user, db, monkeypatch, caplog):
+    login(client)
+    rows = len(audit_rows(db))
+    slots = BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(auth, "_argon2_slots", slots)
+    monkeypatch.setattr(auth, "ARGON2_WAIT_SECONDS", 0.01)
+    assert login(client).status_code == 503
+    assert login(client, username="nobody").status_code == 503
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    assert client.post("/api/auth/password", json=body).status_code == 503
+    assert len(audit_rows(db)) == rows
+    assert "too many passwords" in caplog.text
+    slots.release()
+    assert login(client).status_code == 200
+
+
+def test_few_passwords_are_checked_at_the_same_time(monkeypatch):
+    running, most = 0, 0
+    count = Lock()
+
+    class Hasher:
+        def verify(self, *_):
+            nonlocal running, most
+            with count:
+                running += 1
+                most = max(most, running)
+            time.sleep(0.02)
+            with count:
+                running -= 1
+
+    monkeypatch.setattr(auth, "_hasher", Hasher())
+    snapshot = auth.LoginSnapshot(uuid.uuid4(), "x")
+    with ThreadPoolExecutor(12) as pool:
+        assert all(pool.map(lambda _: auth.verify_password(snapshot, "x"), range(12)))
+    assert most == 4
+
+
+def test_password_is_hashed_again_after_new_parameters(client, user, db, monkeypatch):
+    monkeypatch.setattr(auth, "_hasher", PasswordHasher(time_cost=2, memory_cost=8, parallelism=1))
+    assert login(client).status_code == 200
+    with db() as s:
+        assert "t=2" in s.get(User, user.id).password_hash
+    assert login(client).status_code == 200
+
+
+def test_login_locks_with_the_same_slot(monkeypatch, db):
+    monkeypatch.setattr(auth, "_login_locks", [Lock()])
+    with db() as s, auth.login_lock(s, "203.0.113.9", "admin"):
+        assert auth._login_locks[0].locked()
+    assert not auth._login_locks[0].locked()
 
 
 def _fail(db, *, actor="admin", ip="203.0.113.9", count=1, detail=None):
@@ -389,6 +493,24 @@ def test_change_password_throttled_after_wrong_passwords(client, user, db):
     assert login(TestClient(app)).status_code == 200
 
 
+def test_change_password_needs_the_two_factor_code(client, user, db, clock):
+    secret, _ = enable_2fa(client, clock)
+    assert client.get("/api/auth/me").json()["two_factor_enabled"] is True
+    body = {"current_password": PASSWORD, "new_password": "a brand new password"}
+    r = client.post("/api/auth/password", json=body)
+    assert (r.status_code, r.json()["detail"]) == (400, "two-factor code required")
+    r = client.post("/api/auth/password", json={**body, "code": "nope"})
+    assert r.status_code == 400
+    code = code_at(secret, clock.now)
+    assert client.post("/api/auth/password", json={**body, "code": code}).status_code == 204
+    assert client.get("/api/auth/me").status_code == 200
+    # Counted together with the other changes that ask for both.
+    for path in ("password", "two-factor/disable"):
+        wrong = {**body, "current_password": "wrong password!!", "code": "1"}
+        assert client.post(f"/api/auth/{path}", json=wrong).status_code == 400
+    assert client.post("/api/auth/two-factor/disable", json=wrong).status_code == 429
+
+
 def test_change_password_enforces_min_length(client, user):
     login(client)
     r = client.post(
@@ -583,6 +705,21 @@ def test_missing_code_is_not_a_failed_login(client, user, db, clock):
     for _ in range(SETTINGS.login_max_failures + 1):
         assert login_2fa(None).status_code == 401
     assert login_2fa(code_at(secret, clock.now)).status_code == 200
+
+
+def test_password_without_code_is_audited_once(client, user, db, clock):
+    enable_2fa(client, clock)
+    for _ in range(3):
+        assert login_2fa(None).status_code == 401
+    [row] = audit_rows(db, auth.LOGIN_PASSWORD_OK_ACTION)
+    assert (row.success, row.actor, row.target_id) == (True, "admin", str(user.id))
+    with db() as s:
+        old = auth.now() - timedelta(minutes=6)
+        s.execute(update(AuditLog).where(AuditLog.id == row.id).values(created_at=old))
+        s.commit()
+    assert login_2fa(None).status_code == 401
+    assert login_2fa(None, password="wrong password!!").status_code == 401
+    assert len(audit_rows(db, auth.LOGIN_PASSWORD_OK_ACTION)) == 2
 
 
 def test_login_with_recovery_code(client, user, db, clock):

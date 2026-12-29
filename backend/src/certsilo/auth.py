@@ -1,24 +1,32 @@
 """Users, passwords and server-side sessions.
 
-- Passwords: Argon2id via argon2-cffi ``PasswordHasher``.
+- Passwords: Argon2id via argon2-cffi ``PasswordHasher``, only a few at a time: each one takes
+  64 MiB, and anyone can cause them by trying to log in.
 - Sessions: the cookie holds 32 random bytes (urlsafe); the DB stores only SHA-256 of it,
   so a DB leak does not leak usable sessions. Idle timeout, extended on use, but never past
   ``session_max_days`` (general settings) after the login.
 - Login throttling counts recent failed ``auth.login`` audit rows per username + IP, and per IP.
-  Wrong current passwords when changing a password are limited the same way.
+  ``login_lock`` makes simultaneous logins count one after the other.
+- Wrong passwords or codes when a logged-in user changes how to sign in are limited per user.
 - Two-factor codes: see ``certsilo.two_factor``; their throttling is here.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
+import uuid
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from threading import BoundedSemaphore, Lock
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select, text
 from sqlalchemy.orm import Session
 
 from certsilo.audit import Auditor
@@ -28,6 +36,9 @@ from certsilo.models import AuditLog, Role, User, UserSession
 
 SESSION_COOKIE = "certsilo_session"
 LOGIN_ACTION = "auth.login"
+# Correct password, but no two-factor code yet: the first step of every login with one. If no
+# login follows, someone else may know the password.
+LOGIN_PASSWORD_OK_ACTION = "auth.login.password_ok"
 PASSWORD_ACTION = "auth.password_change"
 TWO_FACTOR_SETUP = "auth.two_factor_setup"
 TWO_FACTOR_ENABLE = "auth.two_factor_enable"
@@ -49,11 +60,25 @@ MIN_PASSWORD_LENGTH = 12
 # Re-write expires_at at most this often per session.
 _EXTEND_GRANULARITY = timedelta(minutes=5)
 
+# One row per user + IP within this time.
+_PASSWORD_OK_INTERVAL = timedelta(minutes=5)
+
 _hasher = PasswordHasher()
+_argon2_slots = BoundedSemaphore(4)
+ARGON2_WAIT_SECONDS = 10.0
+# For databases without advisory locks (SQLite in unit tests). A fixed number, because anyone can
+# invent usernames.
+_login_locks = [Lock() for _ in range(64)]
+
+log = logging.getLogger(__name__)
 
 
 class PasswordPolicyError(ValueError):
     pass
+
+
+class AuthBusyError(Exception):
+    """Too many passwords are being checked at the moment."""
 
 
 def now() -> datetime:
@@ -77,28 +102,57 @@ def check_password_policy(password: str) -> None:
         raise PasswordPolicyError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
 
 
+@contextmanager
+def _argon2_slot() -> Iterator[None]:
+    """Around every Argon2 calculation. Not reentrant."""
+    if not _argon2_slots.acquire(timeout=ARGON2_WAIT_SECONDS):
+        # Not in the audit log: anyone could fill it this way.
+        log.warning("refused a request: too many passwords are being checked at the same time")
+        raise AuthBusyError
+    try:
+        yield
+    finally:
+        _argon2_slots.release()
+
+
 def hash_password(password: str) -> str:
     check_password_policy(password)
-    return _hasher.hash(password)
+    with _argon2_slot():
+        return _hasher.hash(password)
 
 
 @lru_cache
-def _dummy_hash() -> str:
-    return _hasher.hash(secrets.token_urlsafe(16))
+def dummy_hash() -> str:
+    """Calculated when the API starts, so that no request has to."""
+    with _argon2_slot():
+        return _hasher.hash(secrets.token_urlsafe(16))
 
 
-def verify_password(user: User | None, password: str) -> bool:
+@dataclass(frozen=True)
+class LoginSnapshot:
+    """What checking a password needs, without the database session."""
+
+    id: uuid.UUID
+    password_hash: str
+
+
+def verify_password(user: User | LoginSnapshot | None, password: str) -> bool:
     """Constant-ish time: an unknown user still costs one Argon2 verification."""
+    password_hash = user.password_hash if user else dummy_hash()
     try:
-        _hasher.verify(user.password_hash if user else _dummy_hash(), password)
+        with _argon2_slot():
+            _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
     return user is not None
 
 
-def maybe_rehash(user: User, password: str) -> None:
-    if _hasher.check_needs_rehash(user.password_hash):
-        user.password_hash = _hasher.hash(password)
+def rehash(password_hash: str, password: str) -> str | None:
+    """A new hash of the (correct) password if the Argon2 parameters have changed."""
+    if not _hasher.check_needs_rehash(password_hash):
+        return None
+    with _argon2_slot():
+        return _hasher.hash(password)
 
 
 # --- users -----------------------------------------------------------------------
@@ -209,6 +263,28 @@ def revoke_user_sessions(session: Session, user: User, *, keep_token: str | None
 # --- throttling ------------------------------------------------------------------
 
 
+@contextmanager
+def login_lock(session: Session, ip: str | None, username: str) -> Iterator[None]:
+    """One login at a time per IP and per username, from counting the failures to recording one.
+
+    On PostgreSQL the locks end with the transaction. So inside: check, write, and commit exactly
+    once, at the end. Always the IP first, so that two logins cannot wait for each other.
+    """
+    keys = (f"certsilo:login:ip:{ip or ''}", f"certsilo:login:user:{username}")
+    if session.get_bind().dialect.name == "postgresql":
+        for key in keys:
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": key}
+            )
+        yield
+        return
+    with ExitStack() as held:
+        # Sorted and without duplicates: both keys may belong to the same lock.
+        for index in sorted({hash(key) % len(_login_locks) for key in keys}):
+            held.enter_context(_login_locks[index])
+        yield
+
+
 def _count_recent(
     session: Session, settings: Settings, *where: ColumnElement[bool], refused: bool = False
 ) -> int:
@@ -268,19 +344,21 @@ def passkey_login_throttled(session: Session, auditor: Auditor, settings: Settin
     return True
 
 
-def password_change_throttled(
-    session: Session, user: User, auditor: Auditor, settings: Settings
-) -> bool:
-    """Too many wrong current passwords for this user from this IP."""
-    where = (
-        AuditLog.action == PASSWORD_ACTION,
+def record_password_ok(session: Session, user: User, auditor: Auditor) -> None:
+    """Does not count as a failure."""
+    recorded = select(AuditLog.id).where(
+        AuditLog.action == LOGIN_PASSWORD_OK_ACTION,
+        AuditLog.actor == user.username,
         AuditLog.ip == auditor.ip,
-        AuditLog.actor_id == user.id,
+        AuditLog.created_at >= now() - _PASSWORD_OK_INTERVAL,
     )
-    if _count_recent(session, settings, *where) < settings.login_max_failures:
-        return False
-    _refuse(session, auditor, settings, PASSWORD_ACTION, user.username, *where)
-    return True
+    if session.scalar(recorded.limit(1)) is None:
+        auditor.record(
+            LOGIN_PASSWORD_OK_ACTION,
+            target_type="user",
+            target_id=user.id,
+            actor_name=user.username,
+        )
 
 
 def login_code_throttled(
@@ -302,9 +380,10 @@ def login_code_throttled(
 def sign_in_change_throttled(
     session: Session, user: User, auditor: Auditor, settings: Settings, action: str
 ) -> bool:
-    """Too many wrong passwords or codes for this user when changing two-factor authentication,
-    passkeys or other users."""
+    """Too many wrong passwords or codes for this user when changing the password, two-factor
+    authentication, passkeys or other users."""
     actions = (
+        PASSWORD_ACTION,
         TWO_FACTOR_SETUP,
         TWO_FACTOR_ENABLE,
         TWO_FACTOR_DISABLE,

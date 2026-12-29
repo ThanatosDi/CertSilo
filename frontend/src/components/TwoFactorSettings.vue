@@ -11,9 +11,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 
 const { formatDateTime } = useSettingsStore()
+const auth = useAuthStore()
 
 const status = ref<Schemas['TwoFactorOut'] | null>(null)
 const setup = ref<Schemas['TwoFactorSetupOut'] | null>(null)
@@ -42,6 +44,8 @@ async function load() {
   const { data, error: err } = await api.GET('/api/auth/two-factor')
   if (!data) return errorMessage(err)
   status.value = data
+  // The form for changing the password asks for a code too.
+  if (auth.user) auth.user.two_factor_enabled = data.enabled
 }
 
 const start = () =>
