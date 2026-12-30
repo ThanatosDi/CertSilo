@@ -354,6 +354,57 @@ def test_simultaneous_renewals_queue_one_task(client, db, monkeypatch):
     assert len(queued) == 1
 
 
+def test_no_deploy_token_for_a_deleted_certificate(client, db, clock):
+    totp = set_up_2fa(client)
+    code = {"code": totp.at(clock.now)}
+    assert client.post("/api/auth/two-factor/enable", json=code).status_code == 200
+    with db() as s:
+        account = AcmeAccount(id=uuid.uuid4(), email="a@example.com", server="letsencrypt")
+        s.add(account)
+        s.commit()
+    for round_ in range(5):  # either request may be the first one
+        with db() as s:
+            cert = Certificate(
+                id=uuid.uuid4(),
+                name=f"{round_}.example.com",
+                domains=["example.com"],
+                acme_account_id=account.id,
+                status=CertificateStatus.VALID,
+            )
+            s.add(cert)
+            s.commit()
+        clock.now += 30
+        url = f"/api/certificates/{cert.id}"
+        body = {
+            "certificate_id": str(cert.id),
+            "name": "web-1",
+            "current_password": PASSWORD,
+            "code": totp.at(clock.now),
+        }
+        calls = [
+            lambda body=body: client.post("/api/deploy-tokens", json=body),
+            lambda url=url: client.delete(url),
+        ]
+        results = at_once(lambda calls=calls: calls.pop()(), times=2)
+        codes = sorted(r.status_code for r in results)
+        assert codes in ([201, 409], [204, 422])
+        if codes == [204, 422]:
+            continue
+
+        [token] = [r.json() for r in results if r.status_code == 201]
+        assert client.post(f"/api/deploy-tokens/{token['id']}/revoke").status_code == 200
+        assert client.delete(url).status_code == 204
+        [kept] = [t for t in client.get("/api/deploy-tokens").json() if t["id"] == token["id"]]
+        assert kept["certificate_id"] is None
+        # Its use is still noticed, but only recorded once.
+        headers = {"Authorization": f"Bearer {token['token']}"}
+        for _ in range(2):
+            assert client.get("/api/deploy/certificate", headers=headers).status_code == 401
+        with db() as s:
+            rows = s.scalars(select(AuditLog).where(AuditLog.target_id == token["id"])).all()
+            assert [r.action for r in rows if not r.success] == ["deploy_token.download"]
+
+
 # --- users -------------------------------------------------------------------------
 
 

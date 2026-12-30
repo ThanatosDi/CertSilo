@@ -53,6 +53,8 @@ USER_ENABLE = "user.enable"
 USER_DISABLE = "user.disable"
 USER_DISABLE_2FA = "user.disable_2fa"
 USER_DELETE_PASSKEYS = "user.delete_passkeys"
+DEPLOY_TOKEN_CREATE = "deploy_token.create"
+DEPLOY_TOKEN_UPDATE = "deploy_token.update"
 THROTTLED = "throttled"  # detail.reason of a refused attempt
 WRONG_CODE = "wrong two-factor code"  # detail.reason
 UNKNOWN_PASSKEY_USER = "(passkey)"  # actor of a failed login with a passkey
@@ -381,7 +383,7 @@ def sign_in_change_throttled(
     session: Session, user: User, auditor: Auditor, settings: Settings, action: str
 ) -> bool:
     """Too many wrong passwords or codes for this user when changing the password, two-factor
-    authentication, passkeys or other users."""
+    authentication, passkeys, other users or deploy tokens."""
     actions = (
         PASSWORD_ACTION,
         TWO_FACTOR_SETUP,
@@ -397,6 +399,8 @@ def sign_in_change_throttled(
         USER_DISABLE,
         USER_DISABLE_2FA,
         USER_DELETE_PASSKEYS,
+        DEPLOY_TOKEN_CREATE,
+        DEPLOY_TOKEN_UPDATE,
     )
     where = (AuditLog.action.in_(actions), AuditLog.actor_id == user.id)
     if _count_recent(session, settings, *where) < settings.login_max_failures:

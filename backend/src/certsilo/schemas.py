@@ -1,15 +1,17 @@
 """API schemas. Responses never include secret values or ciphertext.
 
-Except a new two-factor secret and new recovery codes, shown to their user once.
+Except a new two-factor secret, new recovery codes and new deploy tokens, shown once.
 """
 
 import re
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from ipaddress import ip_network
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -404,6 +406,66 @@ class UserRoleUpdate(IdentityConfirmation):
 
 class UserActiveUpdate(IdentityConfirmation):
     active: bool
+
+
+# --- Deploy tokens -------------------------------------------------------------
+
+
+def _future(value: datetime | None) -> datetime | None:
+    if value is not None and value <= datetime.now(UTC):
+        raise ValueError("must be in the future")
+    return value
+
+
+#: Lowercase, because the audit log is searched for lowercase actors.
+DeployTokenName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_lower=True, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    ),
+]
+#: Addresses or CIDR ranges of the host, e.g. 192.0.2.10 or 10.0.0.0/24. Empty: any address.
+AllowedCidrs = Annotated[
+    list[Annotated[str, AfterValidator(lambda v: str(ip_network(v.strip())))]],
+    Field(max_length=50),
+    AfterValidator(lambda v: list(dict.fromkeys(v))),
+]
+TokenExpiry = Annotated[AwareDatetime | None, AfterValidator(_future)]
+
+
+class DeployTokenCreate(IdentityConfirmation):
+    certificate_id: uuid.UUID
+    name: DeployTokenName
+    allowed_cidrs: AllowedCidrs = []
+    expires_at: TokenExpiry = None
+
+
+class DeployTokenUpdate(IdentityConfirmation):
+    """Omitted fields are kept."""
+
+    # Not nullable; the defaults only stand for "omitted".
+    name: DeployTokenName = ""
+    allowed_cidrs: AllowedCidrs = []
+    expires_at: TokenExpiry = None
+    """``null`` removes it."""
+
+
+class DeployTokenOut(ORM):
+    id: uuid.UUID
+    certificate_id: uuid.UUID | None
+    """``null``: the certificate was deleted."""
+    name: str
+    allowed_cidrs: list[str]
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+    last_seen_at: datetime | None
+    reported_fingerprint: str | None
+
+
+class DeployTokenCreated(DeployTokenOut):
+    token: str
+    """Shown only once."""
 
 
 # --- Audit log -------------------------------------------------------------------

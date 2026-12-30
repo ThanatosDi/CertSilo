@@ -60,7 +60,9 @@ def protected_routes() -> list[tuple[str, str]]:
         (method.upper(), re.sub(r"\{\w+\}", "00000000-0000-0000-0000-000000000000", path))
         for path, methods in app.openapi()["paths"].items()
         for method in methods
-        if path != "/api/health" and not path.startswith("/api/auth/")
+        # The last one needs a deploy token instead of a user.
+        if path not in ("/api/health", "/api/deploy/certificate")
+        and not path.startswith("/api/auth/")
     ]
 
 

@@ -278,11 +278,15 @@ class IssuedCertificate:
     not_after: datetime
 
 
+def fingerprint(cert: x509.Certificate) -> str:
+    return cert.fingerprint(hashes.SHA256()).hex()
+
+
 def read_certificate(cert_file: Path) -> IssuedCertificate:
     # The file has the whole chain; its first certificate is the issued one.
     cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
     return IssuedCertificate(
-        fingerprint=cert.fingerprint(hashes.SHA256()).hex(),
+        fingerprint=fingerprint(cert),
         not_before=cert.not_valid_before_utc,
         not_after=cert.not_valid_after_utc,
     )

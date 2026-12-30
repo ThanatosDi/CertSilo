@@ -9,6 +9,7 @@ from sqlalchemy import select
 from certsilo.api.deps import AuditDep, CipherDep, CurrentUser, SessionDep, SettingsDep
 from certsilo.config import Settings
 from certsilo.crypto import context_for
+from certsilo.deploy_tokens import has_unrevoked
 from certsilo.issued import issuing_account
 from certsilo.lego.runner import (
     CA_SHORTCODES,
@@ -37,6 +38,10 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["certificates"])
 
 ISSUING = "issuance is in progress; try again when it has finished"
+HAS_DEPLOY_TOKENS = "hosts can still download this certificate; revoke its deploy tokens first"
+DOMAINS_ADMIN_ONLY = (
+    "only administrators can change the domains while the certificate has deploy tokens"
+)
 NOT_QUEUED = "could not queue the issuance; it is retried by the daily scan"
 
 
@@ -192,11 +197,20 @@ def _is_running(cert: Certificate, settings: Settings) -> bool:
     return datetime.now(UTC) - since < timedelta(seconds=settings.lego_timeout_seconds + 60)
 
 
+def _locked_row(session: SessionDep, cert_id: uuid.UUID) -> Certificate:
+    """Until the commit, no deploy token can be created for it."""
+    cert = session.get(Certificate, cert_id, with_for_update=True, populate_existing=True)
+    if cert is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+    return cert
+
+
 @router.patch("/certificates/{cert_id}", response_model=CertificateOut)
 def update_certificate(
     cert_id: uuid.UUID,
     body: CertificateUpdate,
     session: SessionDep,
+    user: CurrentUser,
     settings: SettingsDep,
     audit: AuditDep,
 ):
@@ -205,13 +219,12 @@ def update_certificate(
     New domains, key type or ACME account need a new certificate, which is requested at once
     (not for a draft or a revoked one). The current one stays in place until that succeeds.
     A new DNS provider alone takes effect at the next issuance or renewal.
+    Only administrators may change the domains while hosts can download the certificate.
     """
     # Held until the commit: a running issuance would otherwise finish with the old settings
     # and report them as valid.
     with issuance_lock(session.get_bind(), cert_id) as locked:
-        cert = session.get(Certificate, cert_id)
-        if cert is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+        cert = _locked_row(session, cert_id)
         if not locked or _is_running(cert, settings):
             raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
 
@@ -219,6 +232,12 @@ def update_certificate(
         reissue = False
         if body.domains is not None and body.domains != cert.domains:
             reissue = set(body.domains) != set(cert.domains)
+            if (
+                reissue
+                and not Role(user.role).includes(Role.ADMIN)
+                and has_unrevoked(session, cert_id)
+            ):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, DOMAINS_ADMIN_ONLY)
             cert.domains = changes["domains"] = body.domains
         if body.key_type is not None and body.key_type != cert.key_type:
             reissue = True
@@ -280,11 +299,11 @@ def delete_certificate(
     """Delete the certificate and its private key from CertSilo. It is not revoked."""
     # A renewal keeps the status of the certificate, so only the lock shows that one is running.
     with issuance_lock(session.get_bind(), cert_id) as locked:
-        cert = session.get(Certificate, cert_id)
-        if cert is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
+        cert = _locked_row(session, cert_id)
         if not locked or _is_running(cert, settings):
             raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
+        if has_unrevoked(session, cert_id):
+            raise HTTPException(status.HTTP_409_CONFLICT, HAS_DEPLOY_TOKENS)
         name = cert.name
         session.delete(cert)
         audit.record(

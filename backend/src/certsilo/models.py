@@ -22,6 +22,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -133,6 +134,40 @@ class Certificate(TimestampMixin, Base):
 
     acme_account: Mapped[AcmeAccount] = relationship()
     dns_provider: Mapped[DnsProvider | None] = relationship()
+
+
+class DeployToken(Base):
+    """Lets one host download one certificate and its private key (``certsilo.deploy_tokens``)."""
+
+    __tablename__ = "deploy_tokens"
+    __table_args__ = (
+        # The name can be used again after revoking, e.g. to replace a token.
+        Index(
+            "uq_deploy_tokens_certificate_id_name",
+            "certificate_id",
+            "name",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+            sqlite_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # None: the certificate was deleted. Only possible once the token is revoked.
+    certificate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("certificates.id", ondelete="SET NULL"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(64))  # of the host; lowercase
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256
+    allowed_cidrs: Mapped[list[str]] = mapped_column(JSON, default=list)  # empty: from anywhere
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Of the certificate that the host uses, as it says; see Certificate.fingerprint.
+    reported_fingerprint: Mapped[str | None] = mapped_column(String(64))
+
+    certificate: Mapped[Certificate | None] = relationship()
 
 
 class NotificationChannel(TimestampMixin, Base):
