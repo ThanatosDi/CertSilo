@@ -42,9 +42,11 @@ from certsilo.models import (
     CertificateStatus,
     DeployToken,
     DnsProvider,
+    NotificationChannel,
     Role,
     User,
 )
+from certsilo.worker import tasks
 
 TOKENS = "/api/deploy-tokens"
 DOWNLOAD = "/api/deploy/certificate"
@@ -97,7 +99,9 @@ def ctx(client, db, user, clock, tmp_path, monkeypatch):
         )
         s.add(cert)
         s.commit()
-    ctx = SimpleNamespace(client=client, db=db, cert_id=cert.id, accounts=accounts)
+    ctx = SimpleNamespace(client=client, db=db, cert_id=cert.id, accounts=accounts, sent=[])
+    monkeypatch.setattr(tasks, "SessionLocal", db)
+    monkeypatch.setattr(tasks.send_notification, "delay", lambda *args: ctx.sent.append(args))
     ctx.pair = key_pair()
 
     def confirm(**body):
@@ -452,3 +456,149 @@ def test_does_not_wait_for_the_issuance(ctx, monkeypatch):
     monkeypatch.setattr("certsilo.worker.lock.issuance_lock", _unreachable)
     monkeypatch.setattr("certsilo.api.certificates.issuance_lock", _unreachable)
     assert ctx.get(token).status_code == 200
+
+
+# --- notifications ---------------------------------------------------------------
+
+
+def subscribe(ctx, event: str):
+    with ctx.db() as s:
+        for name, events in ((event, [event]), ("other", ["certificate.issued"])):
+            s.add(NotificationChannel(name=name, service="x", url_ciphertext="x", events=events))
+        s.commit()
+
+
+def at(monkeypatch, when: datetime):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when.astimezone(tz)
+
+    monkeypatch.setattr(tasks, "datetime", Clock)
+
+
+def test_changes_are_notified(ctx, monkeypatch):
+    subscribe(ctx, "deploy.token_changed")
+    created = ctx.create(allowed_cidrs=["10.0.0.0/24"]).json()
+    [(_, event, title, body)] = ctx.sent
+    assert event == "deploy.token_changed" and "已新增" in title and "web-1" in title
+    assert "example.com" in body and "admin" in body and "10.0.0.0/24" in body
+    assert created["token"] not in title + body
+
+    url = f"{TOKENS}/{created['id']}"
+    expires = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    ctx.client.patch(url, json=ctx.confirm(allowed_cidrs=[], expires_at=expires))
+    assert "已修改" in ctx.sent[1][2] and expires[:10] in ctx.sent[1][3]
+    ctx.client.patch(url, json={"current_password": "wrong"})
+    ctx.client.post(f"{url}/revoke")
+    assert len(ctx.sent) == 2
+
+    def _down(*_args, **_kwargs):
+        raise RuntimeError
+
+    monkeypatch.setattr(tasks, "token_changed_message", _down)
+    assert ctx.create().status_code == 201
+
+
+def test_responses_do_not_wait_for_the_queue(ctx, monkeypatch):
+    """Without Redis, queueing blocks for a long time before it fails."""
+    subscribe(ctx, "deploy.token_changed")
+    events = []
+    monkeypatch.setattr(tasks.send_notification, "delay", lambda *_args: events.append("queued"))
+
+    async def recorder(scope, receive, send):
+        async def record(message):
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                events.append("sent")
+
+        await app(scope, receive, record)
+
+    monkeypatch.setattr(ctx.client._transport, "app", recorder)
+    created = ctx.create().json()
+    assert events == ["sent", "queued"]
+    ctx.client.patch(f"{TOKENS}/{created['id']}", json=ctx.confirm(name="web-2"))
+    assert events == ["sent", "queued"] * 2
+
+
+def test_stale_hosts(ctx, monkeypatch):
+    subscribe(ctx, "deploy.stale")
+    now = datetime.now(UTC)
+    old, new = "aa" * 32, "bb" * 32
+    ids = {name: ctx.create(name=name).json()["id"] for name in ("current", "old", "never", "gone")}
+    ctx.client.post(f"{TOKENS}/{ids['gone']}/revoke")
+    late = ctx.create(name="expired").json()["id"]
+
+    def change(name, **values):
+        with ctx.db() as s:
+            s.execute(
+                update(DeployToken)
+                .where(DeployToken.id == uuid.UUID(ids.get(name, late)))
+                .values(**values)
+            )
+            s.commit()
+
+    change("expired", expires_at=now)
+    change("current", reported_fingerprint=new)
+    change("old", reported_fingerprint=old)
+    assert tasks.find_stale_hosts() == 0  # no certificate
+    ctx.change(fingerprint=new, issued_at=now - timedelta(days=5))
+    at(monkeypatch, now + timedelta(hours=23))
+    assert tasks.find_stale_hosts() == 0  # the tokens are new
+
+    at(monkeypatch, now + timedelta(hours=25))
+    assert tasks.find_stale_hosts() == 2
+    [(_, event, title, body)] = ctx.sent
+    assert event == "deploy.stale" and "example.com" in title and "never, old" in body
+    assert tasks.find_stale_hosts() == 0  # only once
+
+    change("old", reported_fingerprint=new)
+    assert tasks.find_stale_hosts() == 0
+    change("old", reported_fingerprint=old)  # went back
+    assert tasks.find_stale_hosts() == 1
+    ctx.change(fingerprint="cc" * 32, issued_at=now + timedelta(hours=25))
+    assert tasks.find_stale_hosts() == 0
+    at(monkeypatch, now + timedelta(hours=49))
+    assert tasks.find_stale_hosts() == 3
+    ctx.change(fingerprint=None, issued_at=None)  # revoked
+    assert tasks.find_stale_hosts() == 0
+
+
+def test_stale_hosts_without_a_channel(ctx, monkeypatch):
+    now = datetime.now(UTC)
+    ctx.create()
+    ctx.change(fingerprint="aa" * 32, issued_at=now)
+    at(monkeypatch, now + timedelta(days=2))
+    tasks.find_stale_hosts()
+    subscribe(ctx, "deploy.stale")
+    tasks.find_stale_hosts()
+    assert len(ctx.sent) == 1
+
+
+def test_expiring_tokens(ctx, monkeypatch):
+    subscribe(ctx, "deploy.token_expiring")
+    expires = datetime.now(UTC) + timedelta(days=30)
+    url = f"{TOKENS}/{ctx.create(expires_at=expires.isoformat()).json()['id']}"
+    ctx.create(name="without-a-date")
+    with ctx.db() as s:  # the API prevents this; must not stop the others
+        orphan = DeployToken(name="orphan", token_hash="x", allowed_cidrs=[], expires_at=expires)
+        s.add(orphan)
+        s.commit()
+    reminded = []
+    for left in range(30, -3, -1):
+        at(monkeypatch, expires - timedelta(days=left))
+        if tasks.remind_expiring_deploy_tokens():
+            reminded.append(left)
+    assert reminded == [14, 7, 1, 0]
+    assert "即將到期" in ctx.sent[0][2] and "剩餘天數：14" in ctx.sent[0][3]
+
+    later = expires + timedelta(days=30)
+    assert ctx.client.patch(url, json=ctx.confirm(expires_at=later.isoformat())).status_code == 200
+    at(monkeypatch, later + timedelta(days=2))
+    assert tasks.remind_expiring_deploy_tokens() == 1
+    assert "已到期" in ctx.sent[-1][2]
+    assert ctx.client.patch(url, json=ctx.confirm(name="renamed")).status_code == 200
+    assert tasks.remind_expiring_deploy_tokens() == 0  # same date
+    ctx.client.patch(url, json=ctx.confirm(expires_at=later.isoformat()))
+    ctx.client.post(f"{url}/revoke")
+    assert tasks.remind_expiring_deploy_tokens() == 0

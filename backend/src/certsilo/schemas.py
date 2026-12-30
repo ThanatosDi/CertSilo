@@ -83,7 +83,14 @@ class SecretManagerOut(ORM):
 
 # --- Notifications -----------------------------------------------------------
 
-NotificationEvent = Literal["certificate.issued", "certificate.failed", "secret_manager.expiring"]
+NotificationEvent = Literal[
+    "certificate.issued",
+    "certificate.failed",
+    "secret_manager.expiring",
+    "deploy.stale",
+    "deploy.token_changed",
+    "deploy.token_expiring",
+]
 NotificationEvents = Annotated[
     list[NotificationEvent], Field(min_length=1), AfterValidator(lambda v: sorted(set(v)))
 ]

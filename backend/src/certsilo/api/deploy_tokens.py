@@ -6,7 +6,7 @@ two-factor code. Revoking does not: in an emergency it must be quick.
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from certsilo.schemas import (
     DeployTokenUpdate,
     IdentityConfirmation,
 )
+from certsilo.worker.tasks import notify_token_changed
 
 router = APIRouter(prefix="/deploy-tokens", tags=["deploy-tokens"])
 
@@ -87,6 +88,7 @@ def get_settings(settings: SettingsDep):
 @router.post("", response_model=DeployTokenCreated, status_code=status.HTTP_201_CREATED)
 def create_token(
     body: DeployTokenCreate,
+    background: BackgroundTasks,
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
@@ -118,6 +120,7 @@ def create_token(
         detail=_detail(token, cert),
     )
     session.commit()
+    background.add_task(notify_token_changed, token.id, user.username, created=True)
     return DeployTokenCreated(**DeployTokenOut.model_validate(token).model_dump(), token=value)
 
 
@@ -134,6 +137,7 @@ def _save(session: Session, token: DeployToken) -> None:
 def update_token(
     token_id: uuid.UUID,
     body: DeployTokenUpdate,
+    background: BackgroundTasks,
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
@@ -148,6 +152,8 @@ def update_token(
         with session.begin_nested():
             for field in body.model_fields_set & {"name", "allowed_cidrs", "expires_at"}:
                 setattr(token, field, getattr(body, field))
+            if "expires_at" in body.model_fields_set:
+                token.expiry_notified_days = None  # the new date needs its own reminders
     except IntegrityError as exc:
         session.commit()  # the code is used up
         raise HTTPException(status.HTTP_409_CONFLICT, NAME_TAKEN) from exc
@@ -158,6 +164,7 @@ def update_token(
         detail=_detail(token, token.certificate),
     )
     session.commit()
+    background.add_task(notify_token_changed, token.id, user.username, created=False)
     return token
 
 

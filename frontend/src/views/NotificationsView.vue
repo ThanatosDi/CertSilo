@@ -40,6 +40,9 @@ const EVENTS: { value: Event; label: MessageKey }[] = [
   { value: 'certificate.failed', label: 'notifications.eventFailed' },
   { value: 'certificate.issued', label: 'notifications.eventIssued' },
   { value: 'secret_manager.expiring', label: 'notifications.eventExpiring' },
+  { value: 'deploy.stale', label: 'notifications.eventDeployStale' },
+  { value: 'deploy.token_expiring', label: 'notifications.eventTokenExpiring' },
+  { value: 'deploy.token_changed', label: 'notifications.eventTokenChanged' },
 ]
 const EXAMPLES = [
   ['Discord', 'discord://webhook_id/webhook_token'],
@@ -70,7 +73,8 @@ const error = ref('')
 const emptyForm = () => ({
   name: '',
   url: '',
-  events: ['certificate.failed', 'secret_manager.expiring'] as Event[],
+  // All but the frequent one.
+  events: EVENTS.map((e) => e.value).filter((e) => e !== 'certificate.issued') as Event[],
   enabled: true,
 })
 const form = ref(emptyForm())

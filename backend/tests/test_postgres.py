@@ -478,6 +478,16 @@ def test_existing_channels_get_expiry_reminders(empty_url, monkeypatch):
             conn.execute(insert, {"id": uuid.uuid4(), "name": "old", "events": events})
         command.upgrade(cfg, "b8d0e2f4a6c7")
         assert _channels() == {"old": (["certificate.failed", "secret_manager.expiring"], True)}
+        before = _channels()
+        command.upgrade(cfg, "e1a3c5d7f9b0")
+        assert _channels()["old"][0] == [
+            *before["old"][0],
+            "deploy.stale",
+            "deploy.token_changed",
+            "deploy.token_expiring",
+        ]
+        command.downgrade(cfg, "b8d0e2f4a6c7")
+        assert _channels() == before
         with engine.begin() as conn:
             events = '["secret_manager.expiring"]'
             conn.execute(insert, {"id": uuid.uuid4(), "name": "new", "events": events})

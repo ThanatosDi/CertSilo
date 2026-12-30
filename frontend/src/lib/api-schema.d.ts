@@ -1395,7 +1395,7 @@ export interface components {
              */
             url: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[];
             /**
              * Enabled
              * @default true
@@ -1414,7 +1414,7 @@ export interface components {
             /** Service */
             service: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[];
             /** Enabled */
             enabled: boolean;
             /** Last Sent At */
@@ -1448,7 +1448,7 @@ export interface components {
             /** Url */
             url?: string | null;
             /** Events */
-            events?: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring")[] | null;
+            events?: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[] | null;
             /** Enabled */
             enabled?: boolean | null;
         };

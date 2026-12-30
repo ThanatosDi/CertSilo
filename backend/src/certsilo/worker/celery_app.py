@@ -27,6 +27,14 @@ celery_app.conf.update(
             "task": "certsilo.worker.tasks.remind_expiring_secret_managers",
             "schedule": crontab(hour=settings.renew_scan_hour, minute=15),
         },
+        "remind-expiring-deploy-tokens": {
+            "task": "certsilo.worker.tasks.remind_expiring_deploy_tokens",
+            "schedule": crontab(hour=settings.renew_scan_hour, minute=20),
+        },
+        "find-stale-hosts": {
+            "task": "certsilo.worker.tasks.find_stale_hosts",
+            "schedule": crontab(minute=45),
+        },
         "purge-audit-logs": {
             "task": "certsilo.worker.tasks.purge_audit_logs",
             "schedule": crontab(hour=settings.renew_scan_hour, minute=30),
