@@ -405,9 +405,9 @@ def remind_expiring_deploy_tokens() -> int:
         general = load_general_settings(session)
         today = datetime.now(general.tzinfo).date()
         tokens = session.scalars(
-            select(DeployToken).where(
-                DeployToken.revoked_at.is_(None), DeployToken.expires_at.is_not(None)
-            )
+            select(DeployToken)
+            .join(DeployToken.certificate)
+            .where(DeployToken.revoked_at.is_(None), DeployToken.expires_at.is_not(None))
         ).all()
         for token in tokens:
             days = expiry_reminder(token_expiry_date(token, general), today)

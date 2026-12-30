@@ -579,7 +579,11 @@ def test_expiring_tokens(ctx, monkeypatch):
     subscribe(ctx, "deploy.token_expiring")
     expires = datetime.now(UTC) + timedelta(days=30)
     url = f"{TOKENS}/{ctx.create(expires_at=expires.isoformat()).json()['id']}"
-    ctx.create(name="without a date".replace(" ", "-"))
+    ctx.create(name="without-a-date")
+    with ctx.db() as s:  # the API prevents this; must not stop the others
+        orphan = DeployToken(name="orphan", token_hash="x", allowed_cidrs=[], expires_at=expires)
+        s.add(orphan)
+        s.commit()
     reminded = []
     for left in range(30, -3, -1):
         at(monkeypatch, expires - timedelta(days=left))
