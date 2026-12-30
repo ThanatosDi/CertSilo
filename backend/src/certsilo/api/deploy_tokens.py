@@ -22,6 +22,7 @@ from certsilo.schemas import (
     DeployTokenCreate,
     DeployTokenCreated,
     DeployTokenOut,
+    DeployTokenSettings,
     DeployTokenUpdate,
     IdentityConfirmation,
 )
@@ -76,6 +77,11 @@ def list_tokens(session: SessionDep, certificate_id: uuid.UUID | None = None):
     if certificate_id:
         stmt = stmt.where(DeployToken.certificate_id == certificate_id)
     return session.scalars(stmt).all()
+
+
+@router.get("/settings", response_model=DeployTokenSettings)
+def get_settings(settings: SettingsDep):
+    return DeployTokenSettings(proxy_configured=settings.forwarded_allow_ips is not None)
 
 
 @router.post("", response_model=DeployTokenCreated, status_code=status.HTTP_201_CREATED)

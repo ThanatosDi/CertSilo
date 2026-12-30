@@ -33,6 +33,12 @@ export const router = createRouter({
       name: 'acme-accounts',
       component: () => import('@/views/AcmeAccountsView.vue'),
     },
+    {
+      path: '/deploy',
+      name: 'deploy',
+      component: () => import('@/views/DeployView.vue'),
+      meta: { role: 'admin' },
+    },
     { path: '/account', name: 'account', component: () => import('@/views/AccountView.vue') },
     {
       path: '/settings',

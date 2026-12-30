@@ -134,6 +134,19 @@ class Certificate(TimestampMixin, Base):
 
     acme_account: Mapped[AcmeAccount] = relationship()
     dns_provider: Mapped[DnsProvider | None] = relationship()
+    deploy_tokens: Mapped[list[DeployToken]] = relationship(
+        back_populates="certificate", lazy="selectin", passive_deletes=True
+    )
+
+    @property
+    def deploy_total(self) -> int:
+        """Hosts that can download it."""
+        return sum(t.state not in ("revoked", "expired") for t in self.deploy_tokens)
+
+    @property
+    def deploy_current(self) -> int:
+        """Those of them that use the current certificate."""
+        return sum(t.state == "current" for t in self.deploy_tokens)
 
 
 class DeployToken(Base):
@@ -167,7 +180,22 @@ class DeployToken(Base):
     # Of the certificate that the host uses, as it says; see Certificate.fingerprint.
     reported_fingerprint: Mapped[str | None] = mapped_column(String(64))
 
-    certificate: Mapped[Certificate | None] = relationship()
+    certificate: Mapped[Certificate | None] = relationship(back_populates="deploy_tokens")
+
+    @property
+    def state(self) -> str:
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.expires_at is not None:
+            expires = self.expires_at
+            if expires.tzinfo is None:  # SQLite
+                expires = expires.replace(tzinfo=UTC)
+            if expires <= datetime.now(UTC):
+                return "expired"
+        if self.reported_fingerprint is None:
+            return "waiting"  # has not applied any certificate yet
+        current = self.certificate and self.certificate.fingerprint == self.reported_fingerprint
+        return "current" if current else "outdated"
 
 
 class NotificationChannel(TimestampMixin, Base):

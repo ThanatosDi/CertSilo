@@ -124,6 +124,7 @@ onUnmounted(() => {
           <TableHead>{{ t('certificates.domains') }}</TableHead>
           <TableHead>{{ t('common.status') }}</TableHead>
           <TableHead>{{ t('certificates.expires') }}</TableHead>
+          <TableHead>{{ t('nav.deploy') }}</TableHead>
           <TableHead v-if="auth.can('operator')" class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
@@ -173,6 +174,13 @@ onUnmounted(() => {
             </div>
           </TableCell>
           <TableCell>{{ formatDateTime(c.not_after) }}</TableCell>
+          <TableCell>
+            {{
+              c.deploy_total
+                ? t('certificates.deployed', { current: c.deploy_current, total: c.deploy_total })
+                : '—'
+            }}
+          </TableCell>
           <TableCell v-if="auth.can('operator')" class="space-x-2 text-right">
             <Button
               size="sm"
@@ -230,7 +238,7 @@ onUnmounted(() => {
           </TableCell>
         </TableRow>
         <TableRow v-if="!certificates.length">
-          <TableCell colspan="5" class="text-center text-muted-foreground">{{ t('certificates.empty') }}</TableCell>
+          <TableCell colspan="6" class="text-center text-muted-foreground">{{ t('certificates.empty') }}</TableCell>
         </TableRow>
       </TableBody>
     </Table>

@@ -15,6 +15,7 @@ import { t } from '@/i18n'
 const props = defineProps<{
   title: string
   description: string
+  submitLabel?: string
   /** Performs the deletion; returns an error message, or nothing on success. */
   action: () => Promise<string | undefined>
 }>()
@@ -52,7 +53,7 @@ async function confirm() {
       <DialogFooter>
         <Button variant="outline" :disabled="deleting" @click="open = false">{{ t('common.cancel') }}</Button>
         <Button variant="destructive" :disabled="deleting" @click="confirm">
-          {{ deleting ? t('confirmDelete.submitting') : t('confirmDelete.submit') }}
+          {{ submitLabel ?? (deleting ? t('confirmDelete.submitting') : t('confirmDelete.submit')) }}
         </Button>
       </DialogFooter>
     </DialogContent>

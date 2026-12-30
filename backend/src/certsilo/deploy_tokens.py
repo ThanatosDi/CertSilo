@@ -91,10 +91,8 @@ def _ip_allowed(token: DeployToken, ip: str | None) -> bool:
 
 def refusal(token: DeployToken, ip: str | None) -> str | None:
     """Why the token must not be used; None if it may."""
-    if token.revoked_at is not None:
-        return "revoked"
-    if token.expires_at is not None and as_utc(token.expires_at) <= now():
-        return "expired"
+    if token.state in ("revoked", "expired"):
+        return token.state
     if not _ip_allowed(token, ip):
         return "address not allowed"
     return None

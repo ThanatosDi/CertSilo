@@ -3,6 +3,7 @@ import {
   CircleUserRoundIcon,
   GlobeIcon,
   LogOutIcon,
+  ServerIcon,
   SettingsIcon,
   ShieldCheckIcon,
   UserRoundKeyIcon,
@@ -14,14 +15,16 @@ import { t } from '@/i18n'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
+
 const nav = computed(() => [
   { to: '/', label: t('nav.certificates'), icon: ShieldCheckIcon },
   { to: '/dns-providers', label: t('nav.dnsProviders'), icon: GlobeIcon },
   { to: '/acme-accounts', label: t('nav.acmeAccounts'), icon: UserRoundKeyIcon },
+  ...(auth.can('admin') ? [{ to: '/deploy', label: t('nav.deploy'), icon: ServerIcon }] : []),
   { to: '/settings', label: t('nav.settings'), icon: SettingsIcon },
 ])
 
-const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 

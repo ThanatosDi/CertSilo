@@ -2,7 +2,8 @@
 
 ## 晚點實作
 
-- [ ] Deploy hooks：簽發或續期後，把憑證送到目標主機並重新載入服務。做法重新討論中
+- [ ] Deploy hooks 第一階段：主機沒有換上新憑證（`deploy.stale`）、Token 即將到期、Token 異動時發送通知（[#34](https://github.com/ThanatosDi/CertSilo/issues/34)）
+- [ ] Deploy hooks 第二階段：以 SSH 送憑證到連不到 CertSilo 的主機。確認確實有這種主機後才開始
   - 底線：CertSilo 不能取得目標主機的 root、shell、任意命令或 Docker socket；必須確認目標主機的身分；新增目標需輸入密碼與兩步驟驗證碼
 
 ## 待驗證（需真實帳號）

@@ -51,18 +51,20 @@ DOWNLOAD = "/api/deploy/certificate"
 EXTERNAL = "198.51.100.7"
 
 
-def key_pair(name="example.com") -> SimpleNamespace:
+def key_pair(name="example.com", *, ip=None, days=90) -> SimpleNamespace:
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-    start = datetime.now(UTC)
+    end = datetime.now(UTC) + timedelta(days=days)
+    names = [x509.DNSName(name)] + ([x509.IPAddress(ip)] if ip else [])
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
         .issuer_name(subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(start)
-        .not_valid_after(start + timedelta(days=90))
+        .not_valid_before(end - timedelta(days=100))
+        .not_valid_after(end)
+        .add_extension(x509.SubjectAlternativeName(names), critical=False)
         .sign(key, hashes.SHA256())
     )
     return SimpleNamespace(
@@ -299,6 +301,35 @@ def test_reported_fingerprint(ctx):
     ctx.change(DeployToken, last_seen_at=datetime.now(UTC) - timedelta(minutes=6))
     ctx.get(token)
     assert stored(ctx).last_seen_at > first.last_seen_at
+
+
+def test_states(ctx):
+    ctx.write()
+    ctx.change(fingerprint=ctx.pair.fingerprint)
+    created = [ctx.create(name=name).json() for name in ("a", "b", "c", "d", "e")]
+    assert {t["state"] for t in created} == {"waiting"}
+    ctx.get(created[1]["token"], etag=f'"{ctx.pair.fingerprint}"')
+    ctx.get(created[2]["token"], etag=f'"{"ab" * 32}"')
+    ctx.client.post(f"{TOKENS}/{created[3]['id']}/revoke")
+    with ctx.db() as s:
+        s.get(DeployToken, uuid.UUID(created[4]["id"])).expires_at = datetime(2026, 1, 1)
+        s.commit()
+    states = {t["name"]: t["state"] for t in ctx.client.get(TOKENS).json()}
+    assert states == {
+        "a": "waiting",
+        "b": "current",
+        "c": "outdated",
+        "d": "revoked",
+        "e": "expired",
+    }
+    [cert] = ctx.client.get("/api/certificates").json()
+    assert (cert["deploy_total"], cert["deploy_current"]) == (3, 1)
+
+
+def test_settings(ctx, monkeypatch):
+    assert ctx.client.get(f"{TOKENS}/settings").json() == {"proxy_configured": False}
+    monkeypatch.setattr(SETTINGS, "forwarded_allow_ips", "172.18.0.1")
+    assert ctx.client.get(f"{TOKENS}/settings").json() == {"proxy_configured": True}
 
 
 def test_unknown_tokens(ctx):
