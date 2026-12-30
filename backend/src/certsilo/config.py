@@ -83,6 +83,9 @@ class Settings(DatabaseSettings):
     # Internal servers that may be contacted (custom CA, self-hosted Bitwarden, notifications):
     # host names, IP addresses and CIDR ranges, separated by commas or as a JSON list.
     outbound_allow_hosts: Annotated[list[str], NoDecode] = []
+    # Hosts to which certificates may be sent over SSH, in the same format. Empty: none. Separate,
+    # because the one above allows all public addresses.
+    ssh_allow_hosts: Annotated[list[str], NoDecode] = []
 
     # /docs, /redoc and /openapi.json: the structure of the API, readable without a login.
     enable_docs: bool = False
@@ -143,7 +146,7 @@ class Settings(DatabaseSettings):
         port = f":{url.port}" if url.port not in (None, default_port) else ""
         return f"{url.scheme}://{host}{port}"
 
-    @field_validator("outbound_allow_hosts", mode="before")
+    @field_validator("outbound_allow_hosts", "ssh_allow_hosts", mode="before")
     @classmethod
     def _allowed_hosts(cls, v: str | list[str]) -> list[str]:
         if isinstance(v, str):

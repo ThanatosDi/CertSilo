@@ -57,6 +57,8 @@ services:
       # Plain HTTP in development (http://<host>:8080); keep true in production.
       CERTSILO_COOKIE_SECURE: ${CERTSILO_COOKIE_SECURE:-false}
       CERTSILO_PUBLIC_URL: ${CERTSILO_PUBLIC_URL:-http://localhost:8080}
+      # Hosts to which certificates may be sent over SSH. Empty: none.
+      CERTSILO_SSH_ALLOW_HOSTS: ${CERTSILO_SSH_ALLOW_HOSTS:-}
       # /docs and /openapi.json (pnpm gen:api)
       CERTSILO_ENABLE_DOCS: ${CERTSILO_ENABLE_DOCS:-true}
     healthcheck:

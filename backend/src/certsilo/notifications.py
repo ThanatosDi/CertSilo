@@ -18,7 +18,13 @@ from apprise.attachment.http import AttachHTTP
 from certsilo.config import get_settings
 from certsilo.crypto import Cipher, context_for
 from certsilo.general_settings import GeneralSettings
-from certsilo.models import Certificate, DeployToken, NotificationChannel, SecretManager
+from certsilo.models import (
+    Certificate,
+    DeployTarget,
+    DeployToken,
+    NotificationChannel,
+    SecretManager,
+)
 from certsilo.url_guard import BlockedUrlError, UnresolvedHostError, check_outbound_host
 
 TABLE = "notification_channels"
@@ -57,6 +63,11 @@ _TEXTS = {
         "token_any": "不限制",
         "token_never": "期限：無",
         "token_warning": "持有 Token 的主機可以下載憑證與私鑰。如果不是預期的操作，請立即撤銷。",
+        "target_created": "已新增 SSH 部署目標：{name}",
+        "target_updated": "已修改 SSH 部署目標：{name}",
+        "target_destination": "連線：{destination}",
+        "target_host_key": "Host key：{fingerprint}",
+        "target_warning": "CertSilo 會把憑證與私鑰送到這台主機。如果不是預期的操作，請立即停用。",
         "test_title": "測試通知",
         "test_body": "收到這則訊息代表通知設定正確。",
     },
@@ -92,6 +103,12 @@ _TEXTS = {
         "token_never": "Expires: never",
         "token_warning": "A host with the token can download the certificate and its private key. "
         "If you did not expect this, revoke the token at once.",
+        "target_created": "SSH deploy target created: {name}",
+        "target_updated": "SSH deploy target changed: {name}",
+        "target_destination": "Connection: {destination}",
+        "target_host_key": "Host key: {fingerprint}",
+        "target_warning": "CertSilo sends the certificate and its private key to this host. "
+        "If you did not expect this, disable the target at once.",
         "test_title": "Test notification",
         "test_body": "If you received this message, the notification settings are correct.",
     },
@@ -171,6 +188,7 @@ class Event(StrEnum):
     DEPLOY_STALE = "deploy.stale"
     DEPLOY_TOKEN_CHANGED = "deploy.token_changed"
     DEPLOY_TOKEN_EXPIRING = "deploy.token_expiring"
+    DEPLOY_TARGET_CHANGED = "deploy.target_changed"
 
 
 #: Sent as failures, which many services highlight.
@@ -342,12 +360,12 @@ def _host_lines(texts: dict[str, str], cert: Certificate, hosts: Sequence[str]) 
 
 
 def stale_message(
-    cert: Certificate, tokens: Sequence[DeployToken], general: GeneralSettings
+    cert: Certificate, targets: Sequence[DeployToken | DeployTarget], general: GeneralSettings
 ) -> tuple[str, str]:
     texts = _TEXTS[general.language]
     time = f"{_local(cert.issued_at, general):%Y-%m-%d %H:%M}"
     lines = [
-        *_host_lines(texts, cert, [token.name for token in tokens]),
+        *_host_lines(texts, cert, [target.name for target in targets]),
         texts["deploy_issued"].format(time=time, timezone=general.timezone or "UTC"),
         texts["deploy_stale_action"],
     ]
@@ -393,6 +411,22 @@ def token_changed_message(
     ]
     title = texts["token_created" if created else "token_updated"]
     return f"[CertSilo] {title.format(name=token.name)}", "\n".join(lines)
+
+
+def target_changed_message(
+    target: DeployTarget, actor: str, general: GeneralSettings, *, created: bool
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    destination = f"{target.username}@{target.host}:{target.port}"
+    lines = [
+        *_host_lines(texts, target.certificate, [target.name]),
+        texts["token_actor"].format(actor=actor),
+        texts["target_destination"].format(destination=destination),
+        texts["target_host_key"].format(fingerprint=target.host_key_fingerprint),
+        texts["target_warning"],
+    ]
+    title = texts["target_created" if created else "target_updated"]
+    return f"[CertSilo] {title.format(name=target.name)}", "\n".join(lines)
 
 
 def test_message(general: GeneralSettings) -> tuple[str, str]:

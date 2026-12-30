@@ -42,6 +42,7 @@ const CATEGORIES = [
   'secret_manager',
   'notification_channel',
   'deploy_token',
+  'deploy_target',
   'settings',
   'user',
 ] as const

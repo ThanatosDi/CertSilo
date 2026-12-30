@@ -1,4 +1,4 @@
-"""deploy/certsilo-pull.sh, against a fake CertSilo."""
+"""deploy/certsilo-pull.sh, against a fake CertSilo or as the forced command of its SSH key."""
 
 import os
 import shutil
@@ -91,6 +91,10 @@ def current(host) -> str | None:
     return Path(os.readlink(link)).name if link.is_symlink() else None
 
 
+def kept(host) -> set[str]:
+    return {p.name for p in (host.dir / "versions").iterdir()}
+
+
 def test_apply_and_renew(host):
     pairs = [key_pair(), key_pair(), key_pair()]
     issuer = key_pair("Issuer")
@@ -108,8 +112,7 @@ def test_apply_and_renew(host):
         before = pairs[i - 1].fingerprint if i else ""
         assert headers["If-None-Match"] == f'"{before}"'
     assert host.reloads() == [p.fingerprint for p in pairs]
-    kept = {p.name for p in (host.dir / "versions").iterdir()}
-    assert kept == {p.fingerprint for p in pairs[1:]}
+    assert kept(host) == {p.fingerprint for p in pairs[1:]}
     files = [p for p in host.dir.rglob("*.pem") if p.is_file()]
     assert files and {stat.S_IMODE(p.stat().st_mode) for p in files} == {0o600}
 
@@ -162,6 +165,7 @@ def test_goes_back_if_the_reload_fails(host):
     (host.dir / "broken").touch()
     assert host.run().returncode != 0
     assert current(host) is None  # there is no previous one
+    assert not kept(host)  # with the private key
 
     (host.dir / "broken").unlink()
     host.answer = (200, old.crt + old.key)
@@ -171,6 +175,7 @@ def test_goes_back_if_the_reload_fails(host):
     for _ in range(2):  # tries again each time
         assert host.run().returncode != 0
         assert current(host) == old.fingerprint
+        assert kept(host) == {old.fingerprint}
         assert host.requests[-1][1]["If-None-Match"] in ('"' + old.fingerprint + '"',)
     (host.dir / "broken").unlink()
     assert host.run().returncode == 0
@@ -195,3 +200,78 @@ def test_settings(host):
     host.token.write_text('x"\nurl = "https://example.com"\n')
     assert "must only contain the token" in host.run().stderr
     assert host.requests == []
+
+
+# --- receive (SSH) ---------------------------------------------------------------
+
+
+@pytest.fixture
+def ssh(host, tmp_path):
+    """Run it like sshd does for the forced command."""
+    conf = tmp_path / "example.com.conf"
+    reload = tmp_path / "reload"
+
+    def run(request, data=b"", *, file=conf, **settings):
+        settings = {"CERTSILO_DIR": host.dir, "CERTSILO_RELOAD": f"sh {reload}", **settings}
+        conf.write_text("".join(f'{k}="{v}"\n' for k, v in settings.items()))
+        env = {"PATH": os.environ["PATH"]}
+        if request is not None:
+            env["SSH_ORIGINAL_COMMAND"] = request
+        command = ["sh", str(SCRIPT), "receive", str(file)]
+        return subprocess.run(command, env=env, input=data, capture_output=True)
+
+    return run
+
+
+def test_receive(host, ssh):
+    first, second = key_pair(), key_pair()
+    result = ssh("check")
+    assert (result.returncode, result.stdout) == (0, b"\n")
+    for pair in (first, second):
+        result = ssh("apply", pair.crt + pair.key)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.decode() == pair.fingerprint + "\n"
+        assert current(host) == pair.fingerprint
+        assert ssh("check").stdout.decode() == pair.fingerprint + "\n"
+    assert host.reloads() == [first.fingerprint, second.fingerprint]
+    assert host.requests == []
+
+
+def test_receive_goes_back_if_the_reload_fails(host, ssh):
+    old, new = key_pair(), key_pair()
+    assert ssh("apply", old.crt + old.key).returncode == 0
+    (host.dir / "broken").touch()
+    result = ssh("apply", new.crt + new.key)
+    assert result.returncode != 0 and result.stdout == b"" and b"reload failed" in result.stderr
+    assert current(host) == old.fingerprint
+    assert kept(host) == {old.fingerprint}
+    assert ssh("check").stdout.decode() == old.fingerprint + "\n"
+
+
+def test_receive_bad_data_changes_nothing(host, ssh):
+    good, other, expired = key_pair(), key_pair(), key_pair(days=-1)
+    assert ssh("apply", good.crt + good.key).returncode == 0
+    for data in (
+        b"",
+        other.crt,
+        other.crt + good.key,
+        other.crt + other.key[:-30],  # the connection broke
+        expired.crt + expired.key,
+        other.crt + other.key + b"x" * 2_000_000,
+    ):
+        result = ssh("apply", data)
+        assert result.returncode != 0 and result.stdout == b""
+        assert current(host) == good.fingerprint
+    result = ssh("apply", other.crt + other.key, CERTSILO_DOMAIN="other.example.org")
+    assert result.returncode != 0 and current(host) == good.fingerprint
+
+
+def test_receive_only_accepts_its_requests(host, ssh, tmp_path):
+    marker = tmp_path / "marker"
+    injected = (f"check; touch {marker}", f"$(touch {marker})", "check\n")
+    for request in (None, "", "sh", "-c", *injected):
+        result = ssh(request)
+        assert result.returncode != 0 and result.stdout == b"", request
+    assert not marker.exists() and not host.dir.exists()
+    assert ssh("check", file="relative.conf").returncode != 0
+    assert ssh("check", file=tmp_path / "missing").returncode != 0

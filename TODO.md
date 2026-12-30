@@ -1,10 +1,5 @@
 # TODO
 
-## 晚點實作
-
-- [ ] Deploy hooks 第二階段：以 SSH 送憑證到連不到 CertSilo 的主機（[#34](https://github.com/ThanatosDi/CertSilo/issues/34)）。確認確實有這種主機後才開始
-  - 底線：CertSilo 不能取得目標主機的 root、shell、任意命令或 Docker socket；必須確認目標主機的身分；新增目標需輸入密碼與兩步驟驗證碼
-
 ## 待驗證（需真實帳號）
 
 - [ ] 續期：`scan_renewals` 挑出到期憑證並以 `lego run` 續期

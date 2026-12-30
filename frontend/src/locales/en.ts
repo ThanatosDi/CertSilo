@@ -5,6 +5,7 @@ export default {
     add: 'Add',
     edit: 'Edit',
     delete: 'Delete',
+    close: 'Close',
     cancel: 'Cancel',
     save: 'Save',
     saving: 'Saving…',
@@ -292,6 +293,7 @@ export default {
     eventDeployStale: 'Host without the new certificate',
     eventTokenExpiring: 'Deploy token expires soon',
     eventTokenChanged: 'Deploy token created or changed',
+    eventTargetChanged: 'SSH target created or changed',
     selectEvent: 'Select at least one',
     sendTest: 'Send test',
     sending: 'Sending…',
@@ -359,6 +361,7 @@ export default {
       secret_manager: 'Secret managers',
       notification_channel: 'Notifications',
       deploy_token: 'Deploy tokens',
+      deploy_target: 'SSH targets',
       settings: 'General settings',
       user: 'Users',
     },
@@ -409,6 +412,13 @@ export default {
         revoke: 'Revoke deploy token',
         download: 'Download certificate',
       },
+      deploy_target: {
+        create: 'Create SSH target',
+        update: 'Edit SSH target',
+        disable: 'Disable SSH target',
+        delete: 'Delete SSH target',
+        deploy: 'Send certificate over SSH',
+      },
       settings: { update: 'Change general settings' },
       audit: { purge: 'Purge old audit log entries' },
       user: {
@@ -423,11 +433,12 @@ export default {
     },
   },
   deploy: {
+    title: 'Downloaded by hosts',
     description:
       'Lets other hosts download certificates. Each host has its own token, for one certificate only.',
     guide: 'How to set up a host',
     twoFactorRequired:
-      'To add or change tokens, turn on two-factor authentication for your account first:',
+      'Turn on two-factor authentication for your account before you add or change anything:',
     host: 'Host name',
     allowedAddresses: 'Allowed IP addresses',
     allowedAddressesHint: 'IP addresses or CIDR ranges of the host, separated by commas. Empty: any.',
@@ -469,6 +480,48 @@ export default {
     revokeTitle: 'Revoke the token of “{name}”?',
     revokeDescription:
       'The host can no longer download the certificate, but keeps the certificate and private key it has. This cannot be undone.',
+  },
+  deploySsh: {
+    title: 'Sent to hosts over SSH',
+    description:
+      'For hosts that cannot reach CertSilo. It uses a key of its own per host, which can only replace one certificate.',
+    notConfigured:
+      'Turned off. List the hosts that CertSilo may connect to in CERTSILO_SSH_ALLOW_HOSTS in its .env file, then restart it.',
+    connection: 'Connection',
+    lastRun: 'Last run',
+    empty: 'No SSH targets yet',
+    deploy: 'Deploy now',
+    deploying: 'Deploying…',
+    setup: 'Host setup',
+    states: {
+      waiting: 'Not applied yet',
+      current: 'Up to date',
+      outdated: 'Outdated',
+      disabled: 'Disabled',
+    },
+    stateHints: {
+      waiting: 'The host has not reported a certificate in use yet',
+      current: 'The host uses the current certificate',
+      outdated: 'The host does not use the current certificate',
+      disabled: 'Nothing is sent; the host keeps its certificate',
+    },
+    createTitle: 'New SSH target',
+    enableTitle: 'Enable “{name}”',
+    formDescription: 'CertSilo sends the certificate and its private key to this host.',
+    address: 'Host name or IP address',
+    port: 'Port',
+    allowed: 'Hosts that may be contacted: {hosts}',
+    account: 'Account on the host',
+    hostKeyHint:
+      'Run cat /etc/ssh/ssh_host_ed25519_key.pub on the host and paste the result. CertSilo uses it to make sure that it is talking to this host.',
+    setupTitle: 'Setup of “{name}”',
+    setupDescription:
+      'Add this line to /etc/certsilo-pull/authorized_keys on the host. It is not secret, but copy all of it: it limits the key to replacing the certificate.',
+    setupNext:
+      'The host also needs the script and its settings, see the guide. Then select “Deploy now”.',
+    deleteTitle: 'Delete “{name}”?',
+    deleteDescription:
+      'CertSilo deletes the key for this host and sends no more certificates. Remove the certificate, its private key and the line in authorized_keys from the host yourself.',
   },
   users: {
     description: 'Who can sign in, and what they may do. Every change asks for your own password.',

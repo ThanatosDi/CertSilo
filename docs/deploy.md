@@ -1,10 +1,17 @@
 # 部署憑證到主機
 
-使用憑證的主機定時向 CertSilo 下載憑證，確認無誤後換上，再重新載入服務。CertSilo 不會連線到主機，也不保存主機的登入權限；重新載入的命令只寫在主機上。
+主機取得憑證、確認無誤後換上，再重新載入服務。重新載入的命令只寫在主機上，CertSilo 無法指定。有兩種方式：
+
+| | 主機自行下載（建議） | 以 SSH 送到主機 |
+|---|---|---|
+| 適用 | 主機能以 HTTPS 連到 CertSilo | 主機連不到 CertSilo，但 CertSilo 能以 SSH 連到主機 |
+| CertSilo 保存的權限 | 無 | 每台主機一把專用金鑰，只能更換一張憑證 |
+| 更新時間 | 一小時內 | 簽發後立即送出，失敗時每小時重試 |
 
 - [建立 Token](#建立-token)
 - [Linux 主機](#linux-主機)
 - [Docker 裡的 nginx](#docker-裡的-nginx)
+- [以 SSH 送到主機](#以-ssh-送到主機)
 - [只對外開放下載端點](#只對外開放下載端點)
 - [狀態與問題處理](#狀態與問題處理)
 - [自行撰寫下載程式](#自行撰寫下載程式)
@@ -121,6 +128,90 @@ ssl_certificate_key /var/lib/certsilo-pull/example.com/current/privkey.pem;
 
 **與主機腳本的差別**：nginx 自行重新載入，下載的 container 不知道結果，所以**失敗時不會自動換回**，CertSilo 也仍會顯示「已更新」。nginx 會繼續使用記憶體中的舊憑證，直到重新啟動；請留意 nginx 的 log。
 
+## 以 SSH 送到主機
+
+CertSilo 連線後先詢問主機使用中的憑證，不是目前的那一張才送出。主機以同一支腳本接收，檢查、切換與失敗換回的方式都相同。
+
+這把金鑰在主機上**只能啟動接收腳本**：不能取得 shell、執行其他命令或轉送連線，也無法使用 root 權限。CertSilo 每次連線都會核對 host key，不符就中止。
+
+以下的 `example.com` 是憑證在 CertSilo 的名稱。
+
+**1. 在 CertSilo 允許連線的主機**
+
+在 `.env` 列出主機後執行 `docker compose up -d`。未設定時不能使用這個功能：
+
+```bash
+CERTSILO_SSH_ALLOW_HOSTS=10.0.5.0/24
+```
+
+可填 IP、CIDR 或完整的主機名稱，以逗號分隔；公開的 IP 也要列出。填主機名稱等於信任它的 DNS；名稱有多個位址時只會連其中一個，不會改試其他位址。建議填 IP。
+
+**2. 在主機安裝腳本與建立帳號**
+
+```bash
+install -m 0755 certsilo-pull.sh /usr/local/bin/certsilo-pull
+useradd --system --home-dir /var/lib/certsilo-pull --shell /bin/sh certsilo-pull
+install -d -m 0711 -o certsilo-pull /var/lib/certsilo-pull
+install -d -m 0755 /etc/certsilo-pull
+```
+
+SSH 需要帳號有 shell 才能啟動腳本；這個帳號沒有密碼。先前已建立帳號時，改用 `usermod --shell /bin/sh certsilo-pull`。
+
+接著依 [Linux 主機的步驟 3](#linux-主機) 建立 `/etc/certsilo-pull/reload` 與 sudo 設定，再建立 `/etc/certsilo-pull/example.com.conf`：
+
+```bash
+CERTSILO_DIR=/var/lib/certsilo-pull/example.com
+CERTSILO_DOMAIN=www.example.com
+CERTSILO_RELOAD="sudo -n /etc/certsilo-pull/reload"
+```
+
+**3. 限制這個帳號的 SSH**
+
+建立 `/etc/ssh/sshd_config.d/certsilo-pull.conf`，讓金鑰清單由 root 管理，帳號本身無法修改：
+
+```
+Match User certsilo-pull
+    AuthorizedKeysFile /etc/certsilo-pull/authorized_keys
+    AuthenticationMethods publickey
+    DisableForwarding yes
+    PermitTTY no
+```
+
+```bash
+install -m 0644 /dev/null /etc/certsilo-pull/authorized_keys
+sshd -t && systemctl reload ssh   # RHEL、Fedora 是 sshd
+```
+
+**4. 在 CertSilo 新增目標**
+
+在「部署」頁面的「以 SSH 送到主機」新增。Host key 在主機上取得，不要用 `ssh-keyscan` 從網路取得，否則無法確認對方的身分：
+
+```bash
+cat /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+**5. 允許 CertSilo 的金鑰**
+
+新增後會顯示一行 `restrict,command="…" ssh-ed25519 …`，完整加到主機的 `/etc/certsilo-pull/authorized_keys`。**不能只複製金鑰的部分**，否則這把金鑰就能登入 shell。CertSilo 的 IP 固定時，可在最前面加上 `from="<IP>",`。
+
+**6. 按「立即部署」**
+
+成功後狀態會變成「已更新」，失敗時會顯示原因。最後讓服務使用憑證，路徑與 [Linux 主機的步驟 6](#linux-主機) 相同。
+
+- 一台主機使用多張憑證時，每張各新增一個目標與 `.conf`，並在 `authorized_keys` 各加一行。
+- 停用或刪除目標不需要驗證碼，立即停止送出；重新啟用需要密碼與驗證碼。
+- 要更換 CertSilo 的金鑰，請刪除目標再重新新增，並更新 `authorized_keys`。
+- 主機重新安裝後 host key 會改變，編輯目標填入新的 host key。
+- **服務在 Docker 裡**：把 `CERTSILO_DIR` 掛載到 container（掛載整個目錄，不是 `current`），並把 `/etc/certsilo-pull/reload` 改為 `docker exec <container> nginx -t && docker exec <container> nginx -s reload`。這個檔案由 root 擁有且內容固定，帳號不需要 Docker 的權限；失敗時會自動換回。
+
+| 顯示的原因 | 處理 |
+|---|---|
+| `the host key is not the one that was entered` | 主機的 host key 與填入的不同。確認是否重新安裝過；不確定時不要直接更新 |
+| `the host refused the user name or the key` | 檢查帳號、`authorized_keys`，以及主機的 `journalctl -u ssh` |
+| `the host is not listed in CERTSILO_SSH_ALLOW_HOSTS` | 主機的 IP 不在允許清單 |
+| `unexpected answer … is the forced command set up?` | `authorized_keys` 缺少 `command="…"`，請完整複製那一行 |
+| `the host refused 'apply': …` | 主機的腳本拒絕，後面是它的訊息，例如重新載入失敗 |
+
 ## 只對外開放下載端點
 
 主機在其他網路時，不必開放整個 CertSilo。在反向 proxy 只轉送下載端點，例如 nginx：
@@ -151,10 +242,11 @@ server {
 
 | 狀態 | 意義 |
 |---|---|
-| 尚未套用 | 主機還沒有回報過憑證。第一次成功套用後，要到下一次檢查才會更新 |
+| 尚未套用 | 主機還沒有回報過憑證。自行下載的主機在第一次成功套用後，要到下一次檢查才會更新 |
 | 已更新 | 主機使用的是目前的憑證 |
 | 待更新 | 主機使用的是其他憑證。續期後最多一小時內屬於正常 |
 | 已過期 / 已撤銷 | Token 無法再使用 |
+| 已停用 | SSH 部署目標不會送出憑證 |
 
 腳本顯示 `CertSilo answered …` 時：
 
@@ -167,7 +259,9 @@ server {
 
 新憑證簽發超過 24 小時，主機仍未換上時，會發送「主機未換上新憑證」通知；新增 Token 24 小時後從未成功套用也會通知。同一張憑證每台主機只通知一次。通知在「系統設定 → 通知」設定。
 
-下載與被拒絕的請求記錄在 Audit log，操作者顯示為 `deploy:<主機名稱>`。同一個 Token 因同樣原因被拒絕時，每小時只記錄一次；不存在的 Token 不會記錄。
+以 SSH 送出的憑證記錄在 Audit log；失敗時，同樣的原因只記錄一次。
+
+下載與被拒絕的請求也記錄在 Audit log，操作者顯示為 `deploy:<主機名稱>`。同一個 Token 因同樣原因被拒絕時，每小時只記錄一次；不存在的 Token 不會記錄。
 
 ## 自行撰寫下載程式
 

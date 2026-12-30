@@ -25,7 +25,8 @@ class UnresolvedHostError(BlockedUrlError):
 
 
 def parse_allowed(entry: str) -> str:
-    """An entry of CERTSILO_OUTBOUND_ALLOW_HOSTS, normalised: host name, IP address or CIDR."""
+    """An entry of CERTSILO_OUTBOUND_ALLOW_HOSTS or CERTSILO_SSH_ALLOW_HOSTS, normalised:
+    host name, IP address or CIDR."""
     entry = entry.strip().lower().rstrip(".")
     try:
         return str(ip_network(entry, strict=False))
@@ -64,6 +65,23 @@ def check_outbound_host(host: str, allow_hosts: Collection[str]) -> bool:
             "add it to CERTSILO_OUTBOUND_ALLOW_HOSTS"
         )
     return not unlisted
+
+
+def resolve_listed_host(host: str, allow_hosts: Collection[str]) -> IPv4Address | IPv6Address:
+    """For SSH: only hosts in ``allow_hosts`` (CERTSILO_SSH_ALLOW_HOSTS), public ones too.
+
+    Connect to the returned address, so that the name is not resolved again after the check.
+    """
+    if not allow_hosts:
+        raise BlockedUrlError("CERTSILO_SSH_ALLOW_HOSTS is not set, so SSH is turned off")
+    host = host.lower().rstrip(".")
+    addresses = _resolve(host)
+    if host not in allow_hosts:
+        networks = [ip_network(entry) for entry in allow_hosts if "/" in entry]
+        addresses = {a for a in addresses if any(a in network for network in networks)}
+    if not addresses:
+        raise BlockedUrlError("the host is not listed in CERTSILO_SSH_ALLOW_HOSTS")
+    return min(addresses, key=lambda a: (a.version, int(a)))
 
 
 def check_outbound_url(

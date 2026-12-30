@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import ConfirmIdentityDialog from '@/components/ConfirmIdentityDialog.vue'
+import DeployTargets from '@/components/DeployTargets.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -163,9 +164,14 @@ onMounted(load)
 
 <template>
   <div class="space-y-6">
+    <h1 class="text-2xl font-semibold">{{ t('nav.deploy') }}</h1>
+    <p v-if="!twoFactor" class="text-sm">
+      {{ t('deploy.twoFactorRequired') }}
+      <RouterLink to="/account" class="underline">{{ t('nav.account') }}</RouterLink>
+    </p>
     <div class="flex items-center justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold">{{ t('nav.deploy') }}</h1>
+        <h2 class="text-lg font-semibold">{{ t('deploy.title') }}</h2>
         <p class="text-sm text-muted-foreground">
           {{ t('deploy.description') }}
           <a :href="GUIDE" target="_blank" rel="noopener noreferrer" class="underline">
@@ -175,11 +181,6 @@ onMounted(load)
       </div>
       <Button :disabled="!twoFactor" @click="ask()">{{ t('common.add') }}</Button>
     </div>
-
-    <p v-if="!twoFactor" class="text-sm">
-      {{ t('deploy.twoFactorRequired') }}
-      <RouterLink to="/account" class="underline">{{ t('nav.account') }}</RouterLink>
-    </p>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
 
     <Table>
@@ -232,6 +233,8 @@ onMounted(load)
       <input v-model="showRevoked" type="checkbox" class="size-4 accent-primary" />
       {{ t('deploy.showRevoked') }}
     </label>
+
+    <DeployTargets :certificates="certificates" :two-factor="twoFactor" :guide="GUIDE" />
 
     <ConfirmIdentityDialog
       v-model:open="formOpen"

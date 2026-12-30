@@ -142,6 +142,19 @@ wheels = [
 ]
 
 [[package]]
+name = "asyncssh"
+version = "2.25.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/35/55/ba64918fc974ebd7c835d5e8ad9ddb34dd829e7269ef1ec0fdee36949700/asyncssh-2.25.0.tar.gz", hash = "sha256:361d3021960ad426a9fca3d2f07d3afbced6f4aa7d29f3c8148ac829a4fdb789", size = 672318, upload-time = "2026-12-19T00:19:28.629Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5f/cd/f1b802b2ad284986ef9a296528f8f9389bc7db00619dd2fa97b3f128e91f/asyncssh-2.25.0-py3-none-any.whl", hash = "sha256:2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4", size = 422478, upload-time = "2026-12-19T00:19:27.356Z" },
+]
+
+[[package]]
 name = "billiard"
 version = "4.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -256,6 +269,7 @@ dependencies = [
     { name = "alembic" },
     { name = "apprise" },
     { name = "argon2-cffi" },
+    { name = "asyncssh" },
     { name = "celery", extra = ["redis"] },
     { name = "cryptography" },
     { name = "email-validator" },
@@ -292,6 +306,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "apprise", specifier = ">=2.4" },
     { name = "argon2-cffi", specifier = ">=25.1.0" },
+    { name = "asyncssh", specifier = ">=2.25" },
     { name = "bitwarden-sdk", marker = "extra == 'bitwarden'", specifier = ">=2.1.0" },
     { name = "celery", extras = ["redis"], specifier = ">=5.7.0" },
     { name = "cryptography", specifier = ">=51.0.1" },
