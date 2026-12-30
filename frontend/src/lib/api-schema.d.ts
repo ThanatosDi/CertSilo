@@ -633,6 +633,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploy-tokens/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_deploy_tokens_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deploy-tokens/{token_id}": {
         parameters: {
             query?: never;
@@ -1075,6 +1092,10 @@ export interface components {
             dry_run_at: string | null;
             /** Dry Run Error */
             dry_run_error: string | null;
+            /** Deploy Total */
+            deploy_total: number;
+            /** Deploy Current */
+            deploy_current: number;
         };
         /** CertificateRevoke */
         CertificateRevoke: {
@@ -1144,8 +1165,11 @@ export interface components {
             created_at: string;
             /** Last Seen At */
             last_seen_at: string | null;
-            /** Reported Fingerprint */
-            reported_fingerprint: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "current" | "outdated" | "expired" | "revoked";
             /** Token */
             token: string;
         };
@@ -1173,8 +1197,16 @@ export interface components {
             created_at: string;
             /** Last Seen At */
             last_seen_at: string | null;
-            /** Reported Fingerprint */
-            reported_fingerprint: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "current" | "outdated" | "expired" | "revoked";
+        };
+        /** DeployTokenSettings */
+        DeployTokenSettings: {
+            /** Proxy Configured */
+            proxy_configured: boolean;
         };
         /**
          * DeployTokenUpdate
@@ -2957,6 +2989,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployTokenCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_deploy_tokens_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTokenSettings"];
                 };
             };
             /** @description Validation Error */

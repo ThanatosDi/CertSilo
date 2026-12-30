@@ -303,6 +303,10 @@ class CertificateOut(ORM):
     dry_run_status: Literal["pending", "passed", "failed"] | None
     dry_run_at: datetime | None
     dry_run_error: str | None
+    deploy_total: int
+    """Hosts that can download the certificate."""
+    deploy_current: int
+    """Those of them that use the current one."""
 
 
 # --- Auth ----------------------------------------------------------------------
@@ -460,7 +464,13 @@ class DeployTokenOut(ORM):
     revoked_at: datetime | None
     created_at: datetime
     last_seen_at: datetime | None
-    reported_fingerprint: str | None
+    state: Literal["waiting", "current", "outdated", "expired", "revoked"]
+    """``waiting``: the host has not reported a certificate yet."""
+
+
+class DeployTokenSettings(BaseModel):
+    proxy_configured: bool
+    """False: behind a reverse proxy, every host has the address of the proxy."""
 
 
 class DeployTokenCreated(DeployTokenOut):

@@ -1,0 +1,17 @@
+# One instance per certificate, with the settings in /etc/certsilo-pull/<instance>.conf
+[Unit]
+Description=Download certificate %i from CertSilo
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=certsilo-pull
+EnvironmentFile=/etc/certsilo-pull/%i.conf
+StateDirectory=certsilo-pull
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/certsilo-pull
+# No NoNewPrivileges, nor options that imply it: the reload uses sudo.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full

@@ -4,6 +4,7 @@
 
 - [帳號與登入](#帳號與登入)
 - [憑證](#憑證)
+- [部署憑證到主機](deploy.md)
 - [DNS Provider 與 Secret Manager](#dns-provider-與-secret-manager)
 - [通知](#通知)
 - [內網服務](#內網服務)
@@ -21,7 +22,7 @@
 
 | 角色 | 可以做什麼 |
 |---|---|
-| 管理員 `admin` | 全部功能，包含使用者、DNS Provider、Secret Manager、通知、一般設定與 Audit log |
+| 管理員 `admin` | 全部功能，包含使用者、DNS Provider、Secret Manager、部署 Token、通知、一般設定與 Audit log |
 | 操作員 `operator` | 簽發、續期、編輯、撤銷與刪除憑證；管理 ACME 帳號（自訂 CA 網址除外）。DNS Provider 與系統總覽只能檢視 |
 | 檢視者 `viewer` | 只能檢視憑證、ACME 帳號、DNS Provider 與系統總覽 |
 
@@ -88,7 +89,7 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 |---|---|
 | 登入失敗 | 同一 IP 對同一帳號 5 次；同一 IP 累計 20 次 |
 | 密碼正確但驗證碼錯誤 | 同一帳號 5 次，不分 IP |
-| 變更自己的密碼、兩步驟驗證、Passkey 或其他使用者時，輸錯密碼或驗證碼 | 同一帳號合計 5 次，不分 IP |
+| 變更自己的密碼、兩步驟驗證、Passkey、其他使用者或部署 Token 時，輸錯密碼或驗證碼 | 同一帳號合計 5 次，不分 IP |
 
 被拒絕的嘗試不計入次數，登入成功也不會重置次數。可用 `CERTSILO_LOGIN_MAX_FAILURES`、`CERTSILO_LOGIN_MAX_FAILURES_PER_IP`、`CERTSILO_LOGIN_FAILURE_WINDOW_MINUTES` 調整。
 
@@ -128,6 +129,7 @@ docker compose exec certsilo certsilo user <指令> <帳號>
 | 之後 | 可按「重新簽發」 | 無法復原，也無法再撤銷 |
 
 - 簽發進行中不能撤銷或刪除。
+- 還有未撤銷的[部署 Token](deploy.md) 時不能刪除，要先撤銷 Token；此時也只有管理員能修改網域。
 - 只能撤銷目前保存的那一張；續期或重新簽發前的舊憑證無法從這裡撤銷。
 - CA 拒絕或無法連線時，撤銷不會做任何變更。
 

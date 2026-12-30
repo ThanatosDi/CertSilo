@@ -4,6 +4,7 @@
 
 - 支援 lego 的大部分 DNS 服務商
 - DNS 認證可加密存在資料庫，或從 Proton Pass、1Password、Bitwarden、Google Cloud Secret Manager 讀取
+- 其他主機可自動下載憑證並重新載入服務，CertSilo 不需要主機的登入權限
 - 簽發結果通知（Discord、Slack、Telegram、Email 等）
 - 兩步驟驗證、Passkey、Audit log
 
@@ -71,7 +72,7 @@ CERTSILO_FORWARDED_ALLOW_IPS=<proxy IP>
 3. **憑證**：新增憑證，先按「測試簽發」確認設定，再按「正式簽發」。
 4. **系統設定 → 通知**：新增通知管道（選用）。
 
-憑證與私鑰存在 `lego-data` volume（container 內的 `/data/lego`）。CertSilo 目前不會把憑證送到其他主機。
+憑證與私鑰存在 `lego-data` volume（container 內的 `/data/lego`）。其他主機可以用自己的 Token 定時下載憑證並重新載入服務，見[部署憑證到主機](docs/deploy.md)。
 
 ## 備份
 
@@ -85,6 +86,7 @@ CERTSILO_FORWARDED_ALLOW_IPS=<proxy IP>
 ## 更多文件
 
 - [使用與管理說明](docs/guide.md)：帳號安全、更換密碼、憑證操作、通知、Secret Manager（含啟用 Proton Pass）
+- [部署憑證到主機](docs/deploy.md)：部署 Token、主機端腳本、nginx 與 Docker 範例
 - [開發說明](docs/development.md)：本機環境、測試、程式結構、加密設計
 - [架構圖](docs/architecture.html)
 - [TODO](TODO.md)
