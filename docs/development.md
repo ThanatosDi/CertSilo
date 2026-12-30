@@ -35,7 +35,7 @@ export CERTSILO_PUBLIC_URL=http://localhost:5173   # 瀏覽器開啟的網址，
 export CERTSILO_ENABLE_DOCS=true                   # 提供 /docs 與 pnpm gen:api 需要的 /openapi.json
 
 uv run uvicorn certsilo.main:app --reload   # 啟動時自動執行 migration
-uv run celery -A certsilo.worker.celery_app worker --loglevel=info
+uv run celery -A certsilo.worker.celery_app worker --loglevel=info --queues=celery,deploy
 ```
 
 前端，`/api` 會轉送到 `localhost:8000`：
@@ -122,7 +122,7 @@ act pull_request -W .github/workflows/image.yml -j test
 ## 執行架構
 
 - 單一 image：build 時編譯前端，FastAPI 在 `/` 提供網頁、在 `/api` 提供 API。
-- `certsilo.serve` 在一個 container 內執行 API、Celery worker 與 beat。API 先啟動並執行 migration，可回應後才啟動另外兩個。任一個結束，整個 container 就結束，由 restart policy 重啟。
+- `certsilo.serve` 在一個 container 內執行 API、兩個 Celery worker 與 beat。API 先啟動並執行 migration，可回應後才啟動其他程式。以 SSH 送出憑證的工作使用獨立的 `deploy` 佇列與 worker，主機連不上時不會延誤簽發。任一個結束，整個 container 就結束，由 restart policy 重啟。
 - migration 與每張憑證的簽發都以 PostgreSQL advisory lock 避免同時執行。
 - 時間一律以 UTC 儲存，API 也回傳 UTC，前端顯示時才轉換。
 - lego 的認證只經由環境變數傳入，不放在命令列參數。DNS Provider 只接受 `lego dnshelp` 列出的服務商與變數，API 與 worker 都會檢查。

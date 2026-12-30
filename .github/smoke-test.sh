@@ -35,9 +35,11 @@ echo "user-$marker" |
 "${compose[@]}" exec -T certsilo lego --version
 "${compose[@]}" exec -T certsilo grep . /app/VERSION
 
-# The worker starts after the API: give it some time.
+# The workers start after the API: give them some time.
 for _ in $(seq 10); do
-  if "${compose[@]}" exec -T certsilo celery -A certsilo.worker.celery_app inspect ping; then
+  nodes=$("${compose[@]}" exec -T certsilo celery -A certsilo.worker.celery_app inspect ping || true)
+  echo "$nodes"
+  if grep -q "celery@" <<<"$nodes" && grep -q "deploy@" <<<"$nodes"; then
     worker=ok
     break
   fi

@@ -10,6 +10,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from certsilo import main
 from certsilo.config import Settings
 from certsilo.serve import api_command, background_commands, supervise
+from certsilo.worker.celery_app import DEPLOY_QUEUE, celery_app
 
 SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
 CRASH = [sys.executable, "-c", "raise SystemExit(3)"]
@@ -41,9 +42,20 @@ def test_stop_event_is_a_clean_exit():
 
 def test_commands():
     assert api_command(["--proxy-headers"])[-1] == "--proxy-headers"
-    worker, beat = background_commands(3)
+    worker, deploy_worker, beat = background_commands(3)
     assert "--concurrency=3" in worker
+    assert not any("--queues" in arg for arg in worker)
+    assert f"--queues={DEPLOY_QUEUE}" in deploy_worker
     assert "beat" in beat
+
+
+def test_only_ssh_deployments_use_the_deploy_queue():
+    def queue(task):
+        return celery_app.amqp.router.route({}, f"certsilo.worker.tasks.{task}")["queue"].name
+
+    assert queue("sync_target") == DEPLOY_QUEUE
+    for task in ("sync_targets", "issue_certificate", "scan_renewals"):
+        assert queue(task) == "celery"  # the queue of a worker started without --queues
 
 
 def test_proxy_arguments():

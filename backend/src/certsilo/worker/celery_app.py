@@ -6,6 +6,10 @@ from certsilo.config import get_settings
 
 settings = get_settings()
 
+# A host that does not answer keeps a process busy until the timeout: these tasks have their own
+# worker (certsilo.serve), so that they cannot delay issuing and renewing.
+DEPLOY_QUEUE = "deploy"
+
 celery_app = Celery(
     "certsilo",
     broker=settings.redis_url,
@@ -18,6 +22,7 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     timezone="UTC",
+    task_routes={"certsilo.worker.tasks.sync_target": {"queue": DEPLOY_QUEUE}},
     beat_schedule={
         "scan-renewals": {
             "task": "certsilo.worker.tasks.scan_renewals",
