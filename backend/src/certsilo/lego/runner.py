@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 
 from certsilo.config import Settings
 from certsilo.url_guard import check_outbound_url
@@ -270,6 +271,18 @@ def revoke_with_lego(
     return result
 
 
-def read_not_after(cert_file: Path) -> datetime:
+@dataclass(frozen=True)
+class IssuedCertificate:
+    fingerprint: str  # SHA-256 of the DER form, lowercase hex
+    not_before: datetime
+    not_after: datetime
+
+
+def read_certificate(cert_file: Path) -> IssuedCertificate:
+    # The file has the whole chain; its first certificate is the issued one.
     cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
-    return cert.not_valid_after_utc
+    return IssuedCertificate(
+        fingerprint=cert.fingerprint(hashes.SHA256()).hex(),
+        not_before=cert.not_valid_before_utc,
+        not_after=cert.not_valid_after_utc,
+    )

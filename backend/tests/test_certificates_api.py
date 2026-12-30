@@ -677,12 +677,20 @@ def _write_files(ctx, account):
 
 def test_revoke_then_issue_again(ctx, revoked):
     account = ctx.body["acme_account_id"]
-    row, url = _issued(ctx, not_after=datetime(2030, 1, 1, tzinfo=UTC), last_error="old")
+    row, url = _issued(
+        ctx,
+        not_after=datetime(2030, 1, 1, tzinfo=UTC),
+        fingerprint="ab" * 32,
+        issued_at=datetime(2029, 10, 1, tzinfo=UTC),
+        last_error="old",
+    )
     directory = _write_files(ctx, account)
     response = ctx.client.post(f"{url}/revoke", json={"reason": "key_compromise"})
     assert response.status_code == 200
     after = response.json()
     assert (after["status"], after["not_after"], after["last_error"]) == ("revoked", None, None)
+    ctx.session.refresh(row)
+    assert (row.fingerprint, row.issued_at) == (None, None)
     assert revoked.calls == [(account, "ops@example.com", "letsencrypt", "example.com", 1)]
     assert list(directory.iterdir()) == []
     log = ctx.session.scalars(select(AuditLog).where(AuditLog.action == "certificate.revoke")).one()
