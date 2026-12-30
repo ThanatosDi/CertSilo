@@ -5,6 +5,7 @@ from certsilo.api import (
     auth,
     certificates,
     deploy,
+    deploy_targets,
     deploy_tokens,
     dns_providers,
     general_settings,
@@ -37,7 +38,7 @@ api_router.include_router(deploy.router)
 
 # Everything else requires a role, also for routes added later.
 _admin = Depends(require_role(Role.ADMIN))
-for module in (users, secret_managers, notifications, audit_logs, deploy_tokens):
+for module in (users, secret_managers, notifications, audit_logs, deploy_tokens, deploy_targets):
     api_router.include_router(module.router, dependencies=[_admin])
 
 # DNS providers are for administrators: lego's "exec" runs a program, and others send the

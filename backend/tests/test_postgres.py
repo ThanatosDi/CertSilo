@@ -486,6 +486,8 @@ def test_existing_channels_get_expiry_reminders(empty_url, monkeypatch):
             "deploy.token_changed",
             "deploy.token_expiring",
         ]
+        command.upgrade(cfg, "f2b4d6e8a0c1")
+        assert _channels()["old"][0][-1] == "deploy.target_changed"
         command.downgrade(cfg, "b8d0e2f4a6c7")
         assert _channels() == before
         with engine.begin() as conn:

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from certsilo.api.deps import AuditDep, CipherDep, CurrentUser, SessionDep, SettingsDep
 from certsilo.config import Settings
 from certsilo.crypto import context_for
+from certsilo.deploy_targets import has_enabled
 from certsilo.deploy_tokens import has_unrevoked
 from certsilo.issued import issuing_account
 from certsilo.lego.runner import (
@@ -39,6 +40,7 @@ router = APIRouter(tags=["certificates"])
 
 ISSUING = "issuance is in progress; try again when it has finished"
 HAS_DEPLOY_TOKENS = "hosts can still download this certificate; revoke its deploy tokens first"
+HAS_DEPLOY_TARGETS = "this certificate is sent to hosts over SSH; disable its SSH targets first"
 DOMAINS_ADMIN_ONLY = (
     "only administrators can change the domains while the certificate has deploy tokens"
 )
@@ -235,7 +237,7 @@ def update_certificate(
             if (
                 reissue
                 and not Role(user.role).includes(Role.ADMIN)
-                and has_unrevoked(session, cert_id)
+                and (has_unrevoked(session, cert_id) or has_enabled(session, cert_id))
             ):
                 raise HTTPException(status.HTTP_403_FORBIDDEN, DOMAINS_ADMIN_ONLY)
             cert.domains = changes["domains"] = body.domains
@@ -304,6 +306,8 @@ def delete_certificate(
             raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
         if has_unrevoked(session, cert_id):
             raise HTTPException(status.HTTP_409_CONFLICT, HAS_DEPLOY_TOKENS)
+        if has_enabled(session, cert_id):
+            raise HTTPException(status.HTTP_409_CONFLICT, HAS_DEPLOY_TARGETS)
         name = cert.name
         session.delete(cert)
         audit.record(

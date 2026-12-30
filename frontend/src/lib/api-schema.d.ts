@@ -687,6 +687,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploy-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Targets */
+        get: operations["list_targets_api_deploy_targets_get"];
+        put?: never;
+        /**
+         * Create Target
+         * @description Creates a key pair. The host must accept the public one, see ``authorized_keys``.
+         */
+        post: operations["create_target_api_deploy_targets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deploy-targets/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_deploy_targets_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deploy-targets/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Target */
+        delete: operations["delete_target_api_deploy_targets__target_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Target
+         * @description The key pair stays the same. To replace it, delete the target and create a new one.
+         */
+        patch: operations["update_target_api_deploy_targets__target_id__patch"];
+        trace?: never;
+    };
+    "/api/deploy-targets/{target_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable Target
+         * @description The host keeps the certificate it has.
+         */
+        post: operations["disable_target_api_deploy_targets__target_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deploy-targets/{target_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Now
+         * @description Runs in the background; ``last_run_at`` changes when it has finished.
+         */
+        post: operations["sync_now_api_deploy_targets__target_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dns-providers": {
         parameters: {
             query?: never;
@@ -1120,6 +1219,122 @@ export interface components {
             /** Dns Provider Id */
             dns_provider_id?: string | null;
         };
+        /** DeployTargetCreate */
+        DeployTargetCreate: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Certificate Id
+             * Format: uuid
+             */
+            certificate_id: string;
+            /** Name */
+            name: string;
+            /** Host */
+            host: string;
+            /**
+             * Port
+             * @default 22
+             */
+            port: number;
+            /**
+             * Username
+             * @default certsilo-pull
+             */
+            username: string;
+            /** Host Key */
+            host_key: string;
+        };
+        /** DeployTargetOut */
+        DeployTargetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Certificate Id
+             * Format: uuid
+             */
+            certificate_id: string;
+            /** Name */
+            name: string;
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            /** Username */
+            username: string;
+            /** Host Key */
+            host_key: string;
+            /** Host Key Fingerprint */
+            host_key_fingerprint: string;
+            /** Authorized Keys */
+            authorized_keys: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "current" | "outdated" | "disabled";
+        };
+        /** DeployTargetSettings */
+        DeployTargetSettings: {
+            /** Allow Hosts */
+            allow_hosts: string[];
+        };
+        /**
+         * DeployTargetUpdate
+         * @description Omitted fields are kept.
+         */
+        DeployTargetUpdate: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Host
+             * @default
+             */
+            host: string;
+            /**
+             * Port
+             * @default 22
+             */
+            port: number;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
+            /**
+             * Host Key
+             * @default
+             */
+            host_key: string;
+            /**
+             * Enable
+             * @default false
+             */
+            enable: boolean;
+        };
         /** DeployTokenCreate */
         DeployTokenCreate: {
             /** Current Password */
@@ -1395,7 +1610,7 @@ export interface components {
              */
             url: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring" | "deploy.target_changed")[];
             /**
              * Enabled
              * @default true
@@ -1414,7 +1629,7 @@ export interface components {
             /** Service */
             service: string;
             /** Events */
-            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[];
+            events: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring" | "deploy.target_changed")[];
             /** Enabled */
             enabled: boolean;
             /** Last Sent At */
@@ -1448,7 +1663,7 @@ export interface components {
             /** Url */
             url?: string | null;
             /** Events */
-            events?: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring")[] | null;
+            events?: ("certificate.issued" | "certificate.failed" | "secret_manager.expiring" | "deploy.stale" | "deploy.token_changed" | "deploy.token_expiring" | "deploy.target_changed")[] | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -3084,6 +3299,223 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployTokenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_targets_api_deploy_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTargetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_target_api_deploy_targets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployTargetCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_deploy_targets_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTargetSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_target_api_deploy_targets__target_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_target_api_deploy_targets__target_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployTargetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_target_api_deploy_targets__target_id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_now_api_deploy_targets__target_id__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

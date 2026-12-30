@@ -34,7 +34,7 @@ REVOKE_ACTION = "deploy_token.revoke"
 NAME_TAKEN = "this certificate already has a token with this name"
 
 
-def _authorize(
+def authorize(
     session: Session,
     user: User,
     cipher: Cipher,
@@ -102,7 +102,7 @@ def create_token(
     )
     if cert is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown certificate")
-    _authorize(session, user, cipher, settings, audit, auth.DEPLOY_TOKEN_CREATE, body)
+    authorize(session, user, cipher, settings, audit, auth.DEPLOY_TOKEN_CREATE, body)
     value, token_hash = deploy_tokens.generate()
     token = DeployToken(
         id=uuid.uuid4(),
@@ -147,7 +147,7 @@ def update_token(
     token = _locked(session, token_id)
     if token.revoked_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "the token is revoked")
-    _authorize(session, user, cipher, settings, audit, auth.DEPLOY_TOKEN_UPDATE, body)
+    authorize(session, user, cipher, settings, audit, auth.DEPLOY_TOKEN_UPDATE, body)
     try:
         with session.begin_nested():
             for field in body.model_fields_set & {"name", "allowed_cidrs", "expires_at"}:

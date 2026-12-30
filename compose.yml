@@ -83,6 +83,8 @@ services:
       CERTSILO_FORWARDED_ALLOW_IPS: ${CERTSILO_FORWARDED_ALLOW_IPS:-}
       # Internal servers that CertSilo may contact, e.g. 192.168.1.20,step-ca.internal
       CERTSILO_OUTBOUND_ALLOW_HOSTS: ${CERTSILO_OUTBOUND_ALLOW_HOSTS:-}
+      # Hosts to which certificates may be sent over SSH, e.g. 10.0.5.0/24. Empty: none.
+      CERTSILO_SSH_ALLOW_HOSTS: ${CERTSILO_SSH_ALLOW_HOSTS:-}
     # Do not also set these as environment variables: those win over the files.
     secrets:
       - source: encryption_key

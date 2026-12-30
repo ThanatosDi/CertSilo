@@ -1,5 +1,9 @@
 #!/bin/sh
-# Download a certificate from CertSilo and apply it. Run it every hour; see docs/deploy.md.
+# Get a certificate from CertSilo and apply it; see docs/deploy.md.
+#
+#   certsilo-pull                 download it; run this every hour
+#   certsilo-pull receive <file>  take it from CertSilo over SSH: the forced command of its key.
+#                                 <file> has the settings; URL and TOKEN_FILE are not needed
 #
 # Settings (environment):
 #   CERTSILO_URL         https://certsilo.example.com
@@ -9,7 +13,7 @@
 #   CERTSILO_RELOAD      optional: command that checks and reloads the service. If it fails,
 #                        the previous certificate is put back
 #
-# Nothing changes unless a complete, matching and valid certificate was downloaded.
+# Nothing changes unless a complete, matching and valid certificate has arrived.
 set -eu
 umask 077
 export LC_ALL=C
@@ -17,16 +21,39 @@ export LC_ALL=C
 log() { echo "certsilo-pull: $*" >&2; }
 die() { log "$*"; exit 1; }
 
-: "${CERTSILO_URL:?}" "${CERTSILO_TOKEN_FILE:?}" "${CERTSILO_DIR:?}"
-case $CERTSILO_URL in https://*) ;; *) die "CERTSILO_URL must start with https://" ;; esac
-token=$(cat "$CERTSILO_TOKEN_FILE") || die "cannot read $CERTSILO_TOKEN_FILE"
-# Also keeps quotes and line breaks out of the curl configuration below.
-case $token in '' | *[!A-Za-z0-9_-]*) die "$CERTSILO_TOKEN_FILE must only contain the token" ;; esac
+# Only answers to CertSilo go to the real output, not those of other commands.
+exec 3>&1 1>&2
+
+mode=${1:-pull}
+case $mode in
+pull)
+    : "${CERTSILO_URL:?}" "${CERTSILO_TOKEN_FILE:?}"
+    case $CERTSILO_URL in https://*) ;; *) die "CERTSILO_URL must start with https://" ;; esac
+    token=$(cat "$CERTSILO_TOKEN_FILE") || die "cannot read $CERTSILO_TOKEN_FILE"
+    # Also keeps quotes and line breaks out of the curl configuration below.
+    case $token in '' | *[!A-Za-z0-9_-]*) die "$CERTSILO_TOKEN_FILE must only contain the token" ;; esac
+    wait=0
+    ;;
+receive)
+    # What the client asked for is only compared, never executed.
+    request=${SSH_ORIGINAL_COMMAND:-}
+    case $request in check | apply) ;; *) die "only accepts requests from CertSilo" ;; esac
+    case ${2:-} in /*) ;; *) die "needs the absolute path of the settings" ;; esac
+    [ -r "$2" ] || die "cannot read $2"
+    set -a
+    # shellcheck source=/dev/null
+    . "$2"
+    set +a
+    wait=30
+    ;;
+*) die "unknown mode $mode" ;;
+esac
+: "${CERTSILO_DIR:?}"
 
 mkdir -p "$CERTSILO_DIR/versions"
 cd "$CERTSILO_DIR"
 exec 9>lock
-flock -n 9 || die "already running"
+flock -w "$wait" 9 || die "already running"
 rm -rf tmp # left by an interrupted run
 mkdir tmp
 trap 'rm -rf tmp' EXIT
@@ -54,19 +81,28 @@ applied=
 [ -n "$applied" ] && [ -f "versions/$applied/fullchain.pem" ] || applied=
 [ "$(readlink current || true)" = "${applied:+versions/$applied}" ] || switch "$applied"
 
-# The token is passed through stdin: arguments are visible to all users.
-code=$(
-    printf 'header = "Authorization: Bearer %s"\n' "$token" |
-        curl --config - --silent --show-error --proto '=https' --max-time 60 \
-            --max-filesize 1048576 --header "If-None-Match: \"$applied\"" \
-            --output tmp/response --write-out '%{http_code}' \
-            "${CERTSILO_URL%/}/api/deploy/certificate"
-) || die "download failed; the current certificate stays in use"
-case $code in
-200) ;;
-304) exit 0 ;;
-*) die "CertSilo answered $code: $(head -c 300 tmp/response 2>/dev/null | tr -cd '[:print:]')" ;;
-esac
+if [ "$mode" = receive ]; then
+    if [ "$request" = check ]; then
+        echo "$applied" >&3
+        exit 0
+    fi
+    head -c 1048577 >tmp/response
+    [ "$(wc -c <tmp/response)" -le 1048576 ] || die "received too much data"
+else
+    # The token is passed through stdin: arguments are visible to all users.
+    code=$(
+        printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl --config - --silent --show-error --proto '=https' --max-time 60 \
+                --max-filesize 1048576 --header "If-None-Match: \"$applied\"" \
+                --output tmp/response --write-out '%{http_code}' \
+                "${CERTSILO_URL%/}/api/deploy/certificate"
+    ) || die "download failed; the current certificate stays in use"
+    case $code in
+    200) ;;
+    304) exit 0 ;;
+    *) die "CertSilo answered $code: $(head -c 300 tmp/response 2>/dev/null | tr -cd '[:print:]')" ;;
+    esac
+fi
 
 mkdir tmp/new
 awk '/^-----BEGIN CERTIFICATE-----/,/^-----END CERTIFICATE-----/' tmp/response >tmp/new/fullchain.pem
@@ -88,10 +124,10 @@ if [ "$new" != "$applied" ]; then
 fi
 switch "$new"
 # Not quoted: the setting may have arguments.
-if [ -n "${CERTSILO_RELOAD:-}" ] && ! $CERTSILO_RELOAD 9>&-; then
+if [ -n "${CERTSILO_RELOAD:-}" ] && ! $CERTSILO_RELOAD </dev/null 3>&- 9>&-; then
     switch "$applied"
     # It may have failed halfway.
-    [ -z "$applied" ] || $CERTSILO_RELOAD 9>&- || log "the reload with the previous certificate failed too"
+    [ -z "$applied" ] || $CERTSILO_RELOAD </dev/null 3>&- 9>&- || log "the reload with the previous certificate failed too"
     die "reload failed; the previous certificate was put back"
 fi
 echo "$new" >tmp/applied
@@ -102,3 +138,4 @@ log "applied certificate $new"
 for version in versions/*; do
     case ${version#versions/} in "$new" | "$applied") ;; *) rm -rf "$version" ;; esac
 done
+[ "$mode" = pull ] || echo "$new" >&3

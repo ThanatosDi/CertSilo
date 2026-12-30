@@ -6,7 +6,9 @@ Primary keys are client-side UUIDs so the context is known before INSERT.
 
 from __future__ import annotations
 
+import base64
 import enum
+import hashlib
 import uuid
 from datetime import UTC, date, datetime
 
@@ -21,6 +23,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -137,16 +140,23 @@ class Certificate(TimestampMixin, Base):
     deploy_tokens: Mapped[list[DeployToken]] = relationship(
         back_populates="certificate", lazy="selectin", passive_deletes=True
     )
+    deploy_targets: Mapped[list[DeployTarget]] = relationship(
+        back_populates="certificate",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     @property
     def deploy_total(self) -> int:
-        """Hosts that can download it."""
-        return sum(t.state not in ("revoked", "expired") for t in self.deploy_tokens)
+        """Hosts that can download it or to which it is sent."""
+        inactive = ("revoked", "expired", "disabled")
+        return sum(t.state not in inactive for t in (*self.deploy_tokens, *self.deploy_targets))
 
     @property
     def deploy_current(self) -> int:
         """Those of them that use the current certificate."""
-        return sum(t.state == "current" for t in self.deploy_tokens)
+        return sum(t.state == "current" for t in (*self.deploy_tokens, *self.deploy_targets))
 
 
 class DeployToken(Base):
@@ -196,10 +206,61 @@ class DeployToken(Base):
                 expires = expires.replace(tzinfo=UTC)
             if expires <= datetime.now(UTC):
                 return "expired"
-        if self.reported_fingerprint is None:
-            return "waiting"  # has not applied any certificate yet
-        current = self.certificate and self.certificate.fingerprint == self.reported_fingerprint
-        return "current" if current else "outdated"
+        return _host_state(self)
+
+
+class DeployTarget(TimestampMixin, Base):
+    """A host to which one certificate is sent over SSH (``certsilo.deploy_targets``)."""
+
+    __tablename__ = "deploy_targets"
+    __table_args__ = (
+        UniqueConstraint("certificate_id", "name", name="uq_deploy_targets_certificate_id_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    certificate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("certificates.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(String(64))  # of the host; lowercase
+    host: Mapped[str] = mapped_column(String(253))
+    port: Mapped[int]
+    username: Mapped[str] = mapped_column(String(32))
+    host_key: Mapped[str] = mapped_column(Text)  # "type base64", entered by the administrator
+    public_key: Mapped[str] = mapped_column(Text)
+    private_key_ciphertext: Mapped[str] = mapped_column(Text)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None: disabled
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # it answered
+    last_error: Mapped[str | None] = mapped_column(Text)
+    # Like those of DeployToken.
+    reported_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    stale_notified: Mapped[str | None] = mapped_column(String(64))
+
+    certificate: Mapped[Certificate] = relationship(back_populates="deploy_targets")
+
+    @property
+    def state(self) -> str:
+        return _host_state(self) if self.enabled_at is not None else "disabled"
+
+    @property
+    def host_key_fingerprint(self) -> str:
+        """As shown by ``ssh-keygen -l``."""
+        digest = hashlib.sha256(base64.b64decode(self.host_key.split()[1])).digest()
+        return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+
+    @property
+    def authorized_keys(self) -> str:
+        """The line for the host: the key can only start this program."""
+        conf = f"/etc/certsilo-pull/{self.certificate.name}.conf"
+        command = f"/usr/local/bin/certsilo-pull receive {conf}"
+        return f'restrict,command="{command}" {self.public_key} certsilo'
+
+
+def _host_state(host: DeployToken | DeployTarget) -> str:
+    if host.reported_fingerprint is None:
+        return "waiting"  # has not applied any certificate yet
+    current = host.certificate and host.certificate.fingerprint == host.reported_fingerprint
+    return "current" if current else "outdated"
 
 
 class NotificationChannel(TimestampMixin, Base):

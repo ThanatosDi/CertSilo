@@ -43,6 +43,7 @@ const EVENTS: { value: Event; label: MessageKey }[] = [
   { value: 'deploy.stale', label: 'notifications.eventDeployStale' },
   { value: 'deploy.token_expiring', label: 'notifications.eventTokenExpiring' },
   { value: 'deploy.token_changed', label: 'notifications.eventTokenChanged' },
+  { value: 'deploy.target_changed', label: 'notifications.eventTargetChanged' },
 ]
 const EXAMPLES = [
   ['Discord', 'discord://webhook_id/webhook_token'],

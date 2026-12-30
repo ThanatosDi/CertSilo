@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from certsilo.deploy_ssh import parse_host_key
 from certsilo.models import Role
 
 
@@ -90,6 +91,7 @@ NotificationEvent = Literal[
     "deploy.stale",
     "deploy.token_changed",
     "deploy.token_expiring",
+    "deploy.target_changed",
 ]
 NotificationEvents = Annotated[
     list[NotificationEvent], Field(min_length=1), AfterValidator(lambda v: sorted(set(v)))
@@ -483,6 +485,81 @@ class DeployTokenSettings(BaseModel):
 class DeployTokenCreated(DeployTokenOut):
     token: str
     """Shown only once."""
+
+
+# --- Deploy targets (SSH) --------------------------------------------------------
+
+#: Host name or IP address, without port.
+TargetHost = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=253,
+        pattern=r"^[A-Za-z0-9_:][A-Za-z0-9_.:-]*$",
+    ),
+]
+TargetPort = Annotated[int, Field(ge=1, le=65535)]
+
+
+def _not_root(value: str) -> str:
+    if value == "root":
+        raise ValueError("must be an account of its own, not root")
+    return value
+
+
+TargetUser = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=32, pattern=r"^[a-z_][a-z0-9_.-]*$"),
+    AfterValidator(_not_root),
+]
+HostKey = Annotated[str, Field(max_length=4096), AfterValidator(parse_host_key)]
+
+
+class DeployTargetCreate(IdentityConfirmation):
+    certificate_id: uuid.UUID
+    name: DeployTokenName
+    host: TargetHost
+    port: TargetPort = 22
+    username: TargetUser = "certsilo-pull"
+    host_key: HostKey
+    """Public key of the SSH server, e.g. from ``/etc/ssh/ssh_host_ed25519_key.pub``."""
+
+
+class DeployTargetUpdate(IdentityConfirmation):
+    """Omitted fields are kept."""
+
+    # Not nullable; the defaults only stand for "omitted".
+    name: DeployTokenName = ""
+    host: TargetHost = ""
+    port: TargetPort = 22
+    username: TargetUser = ""
+    host_key: HostKey = ""
+    enable: bool = False
+    """Enable it again. To disable it, use ``/disable``."""
+
+
+class DeployTargetOut(ORM):
+    id: uuid.UUID
+    certificate_id: uuid.UUID
+    name: str
+    host: str
+    port: int
+    username: str
+    host_key: str
+    host_key_fingerprint: str
+    authorized_keys: str
+    """The line that the account on the host needs. Not secret."""
+    created_at: datetime
+    last_run_at: datetime | None
+    last_seen_at: datetime | None
+    last_error: str | None
+    state: Literal["waiting", "current", "outdated", "disabled"]
+
+
+class DeployTargetSettings(BaseModel):
+    allow_hosts: list[str]
+    """CERTSILO_SSH_ALLOW_HOSTS. Empty: targets cannot be created."""
 
 
 # --- Audit log -------------------------------------------------------------------

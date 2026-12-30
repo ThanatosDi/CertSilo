@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlalchemy import delete, or_, select, update
 
+from certsilo import deploy_targets
 from certsilo.audit import SYSTEM, Auditor
 from certsilo.auth import as_utc
 from certsilo.config import get_settings
@@ -29,6 +30,7 @@ from certsilo.models import (
     AuditLog,
     Certificate,
     CertificateStatus,
+    DeployTarget,
     DeployToken,
     DnsProvider,
     NotificationChannel,
@@ -45,6 +47,7 @@ from certsilo.notifications import (
     expiry_reminder,
     send,
     stale_message,
+    target_changed_message,
     token_changed_message,
     token_expiry_date,
     token_expiry_message,
@@ -63,6 +66,8 @@ DRY_RUN_SERVER = "letsencrypt-staging"
 NOTIFY_MAX_RETRIES = 3
 # Hosts look for a new certificate every hour.
 STALE_AFTER = timedelta(hours=24)
+# So that they do not pile up while no worker is free: they are queued again every hour.
+SYNC_EXPIRES_SECONDS = 3000
 PROVIDER_DELETED = "the DNS provider of this certificate was deleted"
 
 
@@ -222,6 +227,10 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             log.exception("could not remove the previous files of certificate %s", cert_id)
         if is_new:
             _notify(session, Event.CERTIFICATE_ISSUED, cert_id)
+            try:
+                _queue_targets(session, DeployTarget.certificate_id == cert_id)
+            except Exception:  # tried again within the hour
+                log.exception("could not send certificate %s to its hosts", cert_id)
         return "ok"
 
 
@@ -397,6 +406,45 @@ def notify_token_changed(token_id: uuid.UUID, actor: str, *, created: bool) -> N
         log.exception("could not prepare notifications for deploy token %s", token_id)
 
 
+def notify_target_changed(target_id: uuid.UUID, actor: str, *, created: bool) -> None:
+    """Like ``notify_token_changed``."""
+    try:
+        with SessionLocal() as session:
+            target = session.get(DeployTarget, target_id)
+            if target is None:
+                return
+            general = load_general_settings(session)
+            title, body = target_changed_message(target, actor, general, created=created)
+            _queue(session, Event.DEPLOY_TARGET_CHANGED, title, body)
+    except Exception:
+        log.exception("could not prepare notifications for deploy target %s", target_id)
+
+
+def _queue_targets(session, *where) -> int:
+    ids = session.scalars(
+        select(DeployTarget.id)
+        .join(DeployTarget.certificate)
+        .where(DeployTarget.enabled_at.is_not(None), Certificate.fingerprint.is_not(None), *where)
+    ).all()
+    session.commit()
+    for target_id in ids:
+        sync_target.apply_async((str(target_id),), expires=SYNC_EXPIRES_SECONDS)
+    return len(ids)
+
+
+@celery_app.task(name="certsilo.worker.tasks.sync_targets")
+def sync_targets() -> int:
+    """Every hour, also for hosts that have the current one: they may have gone back."""
+    with SessionLocal() as session:
+        return _queue_targets(session)
+
+
+@celery_app.task(name="certsilo.worker.tasks.sync_target")
+def sync_target(target_id: str) -> str:
+    with SessionLocal() as session:
+        return deploy_targets.sync(session, get_settings(), get_cipher(), uuid.UUID(target_id))
+
+
 @celery_app.task(name="certsilo.worker.tasks.remind_expiring_deploy_tokens")
 def remind_expiring_deploy_tokens() -> int:
     """Like ``remind_expiring_secret_managers``."""
@@ -436,7 +484,7 @@ def find_stale_hosts() -> int:
     Also finds hosts that did download it but could not apply it, and new ones that never did.
     """
     now = datetime.now(UTC)
-    stale: dict[uuid.UUID, list[DeployToken]] = {}
+    stale: dict[uuid.UUID, list[DeployToken | DeployTarget]] = {}
     with SessionLocal() as session:
         tokens = session.scalars(
             select(DeployToken)
@@ -444,26 +492,32 @@ def find_stale_hosts() -> int:
             .where(DeployToken.revoked_at.is_(None), Certificate.fingerprint.is_not(None))
             .order_by(DeployToken.name)
         ).all()
-        for token in tokens:
-            cert = token.certificate
-            if token.reported_fingerprint == cert.fingerprint:
-                token.stale_notified = None  # in case it goes back to an older one
+        targets = session.scalars(
+            select(DeployTarget)
+            .join(DeployTarget.certificate)
+            .where(DeployTarget.enabled_at.is_not(None), Certificate.fingerprint.is_not(None))
+            .order_by(DeployTarget.name)
+        ).all()
+        active = [
+            (token, token.created_at)
+            for token in tokens
+            if token.expires_at is None or as_utc(token.expires_at) > now
+        ]
+        for host, since in active + [(target, target.enabled_at) for target in targets]:
+            cert = host.certificate
+            if host.reported_fingerprint == cert.fingerprint:
+                host.stale_notified = None  # in case it goes back to an older one
                 continue
-            since = max(as_utc(cert.issued_at), as_utc(token.created_at))
-            expired = token.expires_at is not None and as_utc(token.expires_at) <= now
-            if (
-                not expired
-                and now - since >= STALE_AFTER
-                and token.stale_notified != cert.fingerprint
-            ):
-                stale.setdefault(cert.id, []).append(token)
+            since = max(as_utc(cert.issued_at), as_utc(since))
+            if now - since >= STALE_AFTER and host.stale_notified != cert.fingerprint:
+                stale.setdefault(cert.id, []).append(host)
         session.commit()
         general = load_general_settings(session)
         for hosts in stale.values():
             title, body = stale_message(hosts[0].certificate, hosts, general)
             if _queue(session, Event.DEPLOY_STALE, title, body):  # otherwise try again
-                for token in hosts:
-                    token.stale_notified = token.certificate.fingerprint
+                for host in hosts:
+                    host.stale_notified = host.certificate.fingerprint
                 session.commit()
     return sum(map(len, stale.values()))
 

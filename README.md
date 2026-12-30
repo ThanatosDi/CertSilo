@@ -72,7 +72,7 @@ CERTSILO_FORWARDED_ALLOW_IPS=<proxy IP>
 3. **憑證**：新增憑證，先按「測試簽發」確認設定，再按「正式簽發」。
 4. **系統設定 → 通知**：新增通知管道（選用）。
 
-憑證與私鑰存在 `lego-data` volume（container 內的 `/data/lego`）。其他主機可以用自己的 Token 定時下載憑證並重新載入服務，見[部署憑證到主機](docs/deploy.md)。
+憑證與私鑰存在 `lego-data` volume（container 內的 `/data/lego`）。其他主機可以用自己的 Token 定時下載憑證並重新載入服務；連不到 CertSilo 的主機則由 CertSilo 以 SSH 送出，見[部署憑證到主機](docs/deploy.md)。
 
 ## 備份
 
@@ -86,7 +86,7 @@ CERTSILO_FORWARDED_ALLOW_IPS=<proxy IP>
 ## 更多文件
 
 - [使用與管理說明](docs/guide.md)：帳號安全、更換密碼、憑證操作、通知、Secret Manager（含啟用 Proton Pass）
-- [部署憑證到主機](docs/deploy.md)：部署 Token、主機端腳本、nginx 與 Docker 範例
+- [部署憑證到主機](docs/deploy.md)：主機自行下載或以 SSH 送出、主機端腳本、nginx 與 Docker 範例
 - [開發說明](docs/development.md)：本機環境、測試、程式結構、加密設計
 - [架構圖](docs/architecture.html)
 - [TODO](TODO.md)
