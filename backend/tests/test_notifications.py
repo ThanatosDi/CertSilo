@@ -23,7 +23,7 @@ from certsilo.config import Settings
 from certsilo.crypto import Cipher, get_cipher
 from certsilo.db import get_session
 from certsilo.general_settings import GeneralSettings, store_general_settings
-from certsilo.lego.runner import LegoResult
+from certsilo.lego.runner import IssuedCertificate, LegoResult
 from certsilo.main import app
 from certsilo.models import (
     AcmeAccount,
@@ -520,7 +520,8 @@ def issue(ctx, monkeypatch, tmp_path):
     def _issue(result, not_after=None):
         queued.clear()
         monkeypatch.setattr(tasks, "run_lego", lambda *_: result)
-        monkeypatch.setattr(tasks, "read_not_after", lambda _: not_after)
+        issued = IssuedCertificate(f"fingerprint {not_after}", not_after, not_after)
+        monkeypatch.setattr(tasks, "read_certificate", lambda _: issued)
         return tasks.obtain_certificate(str(ctx.cert_id)), [args[:2] for args in queued]
 
     return _issue

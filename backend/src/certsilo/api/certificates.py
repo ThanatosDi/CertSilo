@@ -9,6 +9,7 @@ from sqlalchemy import select
 from certsilo.api.deps import AuditDep, CipherDep, CurrentUser, SessionDep, SettingsDep
 from certsilo.config import Settings
 from certsilo.crypto import context_for
+from certsilo.issued import issuing_account
 from certsilo.lego.runner import (
     CA_SHORTCODES,
     account_path,
@@ -301,16 +302,6 @@ def delete_certificate(
             log.warning("could not delete the files of certificate %r", name, exc_info=True)
 
 
-def _issuing_account(session: SessionDep, settings: Settings, cert: Certificate):
-    """The account the certificate on disk was issued with; None if there is no certificate."""
-    # Another one than cert.acme_account if that was changed and the reissue has not succeeded.
-    others = session.scalars(select(AcmeAccount).where(AcmeAccount.id != cert.acme_account_id))
-    for account in (cert.acme_account, *others):
-        if certificate_file(settings, str(account.id), cert.name).exists():
-            return account
-    return None
-
-
 @router.post("/certificates/{cert_id}/revoke", response_model=CertificateOut)
 def revoke_certificate(
     cert_id: uuid.UUID,
@@ -330,7 +321,7 @@ def revoke_certificate(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "certificate not found")
         if not locked or (cert.status == CertificateStatus.PENDING and _is_running(cert, settings)):
             raise HTTPException(status.HTTP_409_CONFLICT, ISSUING)
-        account = _issuing_account(session, settings, cert)
+        account = issuing_account(session, settings, cert)
         if account is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "there is no issued certificate")
         _check_ca(settings, account.server)  # it may be older than this check
@@ -362,6 +353,7 @@ def revoke_certificate(
         exists = select(Certificate.id).where(Certificate.id == cert_id)
         if session.scalar(exists):
             cert.status, cert.last_error = CertificateStatus.REVOKED, None
+            cert.fingerprint = cert.issued_at = None
         # Saved before the files are deleted: the revocation is final, even if that fails.
         session.commit()
         error = None

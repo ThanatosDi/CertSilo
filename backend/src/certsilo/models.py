@@ -120,6 +120,9 @@ class Certificate(TimestampMixin, Base):
         Enum(CertificateStatus, native_enum=False), default=CertificateStatus.PENDING
     )
     not_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Of the certificate in use: SHA-256 of its DER form, lowercase hex. None: there is none.
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
 

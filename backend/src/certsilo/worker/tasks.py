@@ -19,7 +19,7 @@ from certsilo.lego.runner import (
     certificate_file,
     check_ca,
     issued_key_type,
-    read_not_after,
+    read_certificate,
     remove_certificate_files,
     remove_certificate_files_everywhere,
     run_lego,
@@ -170,8 +170,8 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
         )
         # lego notices changed domains, and has no certificate yet for a changed account, but
         # ignores a changed key type until the renewal is due.
-        issued = issued_key_type(settings, str(account.id), cert.name)
-        key_type_changed = issued is not None and issued != cert.key_type
+        old_key_type = issued_key_type(settings, str(account.id), cert.name)
+        key_type_changed = old_key_type is not None and old_key_type != cert.key_type
         req = LegoRunRequest(
             account_id=str(account.id),
             email=account.email,
@@ -198,8 +198,12 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             _notify(session, Event.CERTIFICATE_FAILED, cert_id)
             return "failed"
 
-        previous = cert.not_after
-        cert.not_after = read_not_after(certificate_file(settings, req.account_id, cert.name))
+        issued = read_certificate(certificate_file(settings, req.account_id, cert.name))
+        # lego also succeeds when a renewal was not due yet.
+        is_new = issued.fingerprint != cert.fingerprint
+        if is_new:
+            cert.fingerprint, cert.issued_at = issued.fingerprint, datetime.now(UTC)
+        cert.not_after = issued.not_after
         cert.status, cert.last_error = CertificateStatus.VALID, None
         _audit_issue(session, cert, force)
         session.commit()
@@ -207,7 +211,7 @@ def obtain_certificate(certificate_id: str, force: bool = False) -> str:
             remove_certificate_files_everywhere(settings, cert.name, except_account=req.account_id)
         except OSError:
             log.exception("could not remove the previous files of certificate %s", cert_id)
-        if cert.not_after != previous:  # lego also succeeds when a renewal was not due yet
+        if is_new:
             _notify(session, Event.CERTIFICATE_ISSUED, cert_id)
         return "ok"
 

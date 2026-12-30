@@ -11,12 +11,13 @@ from sqlalchemy.pool import StaticPool
 from certsilo import migrate
 from certsilo.config import Settings
 from certsilo.lego.providers import EnvVar, LegoProvider
-from certsilo.lego.runner import LegoResult
+from certsilo.lego.runner import IssuedCertificate, LegoResult
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
 from certsilo.worker import tasks
 from certsilo.worker.lock import _lock_key
 
 SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
+NOT_AFTER = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -231,7 +232,8 @@ def test_lock_key():
 def test_previous_account_files_removed_only_after_success(db, monkeypatch, tmp_path, ok):
     settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
     monkeypatch.setattr(tasks, "get_settings", lambda: settings)
-    monkeypatch.setattr(tasks, "read_not_after", lambda _file: datetime(2030, 1, 1, tzinfo=UTC))
+    issued = IssuedCertificate("ab" * 32, NOT_AFTER - timedelta(days=90), NOT_AFTER)
+    monkeypatch.setattr(tasks, "read_certificate", lambda _file: issued)
     cert_id = _add(db, status=CertificateStatus.PENDING)
     for account in ("previous", "other"):
         (tmp_path / account / "certificates").mkdir(parents=True)
@@ -253,6 +255,29 @@ def test_previous_account_files_removed_only_after_success(db, monkeypatch, tmp_
     assert old_key.exists() is not ok
     assert other_key.exists()
     assert len(list(tmp_path.rglob("example.com.key"))) == 1
+
+
+def test_new_certificate_is_recognised_by_its_fingerprint(db, monkeypatch):
+    fingerprints = iter(["aa" * 32, "aa" * 32, "bb" * 32])
+    monkeypatch.setattr(tasks, "run_lego", lambda *_: LegoResult(0, "", ""))
+    monkeypatch.setattr(
+        tasks,
+        "read_certificate",  # reissued on the same day: not_after may be the same
+        lambda _file: IssuedCertificate(next(fingerprints), NOT_AFTER, NOT_AFTER),
+    )
+    notified = []
+    monkeypatch.setattr(tasks, "_notify", lambda _s, event, _id: notified.append(event))
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+
+    seen = []
+    for _ in range(3):
+        assert tasks.obtain_certificate(str(cert_id)) == "ok"
+        with db() as s:
+            cert = s.get(Certificate, cert_id)
+            seen.append((cert.fingerprint, cert.issued_at))
+    assert seen[0] == seen[1]  # the renewal was not due yet
+    assert seen[2][0] == "bb" * 32 and seen[2][1] > seen[1][1]
+    assert notified == [tasks.Event.CERTIFICATE_ISSUED] * 2
 
 
 @pytest.mark.parametrize(
