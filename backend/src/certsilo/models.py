@@ -179,6 +179,10 @@ class DeployToken(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Of the certificate that the host uses, as it says; see Certificate.fingerprint.
     reported_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    # Fingerprint of the certificate about which the users were told that the host lacks it.
+    stale_notified: Mapped[str | None] = mapped_column(String(64))
+    # Last reminder sent for expires_at, see EXPIRY_REMINDER_DAYS.
+    expiry_notified_days: Mapped[int | None]
 
     certificate: Mapped[Certificate | None] = relationship(back_populates="deploy_tokens")
 

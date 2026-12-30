@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import delete, or_, select, update
 
 from certsilo.audit import SYSTEM, Auditor
+from certsilo.auth import as_utc
 from certsilo.config import get_settings
 from certsilo.crypto import DecryptionError, context_for, get_cipher
 from certsilo.db import SessionLocal
@@ -28,11 +29,13 @@ from certsilo.models import (
     AuditLog,
     Certificate,
     CertificateStatus,
+    DeployToken,
     DnsProvider,
     NotificationChannel,
     SecretManager,
 )
 from certsilo.notifications import (
+    FAILURES,
     Event,
     InvalidNotificationUrl,
     NotificationError,
@@ -41,6 +44,10 @@ from certsilo.notifications import (
     expiry_message,
     expiry_reminder,
     send,
+    stale_message,
+    token_changed_message,
+    token_expiry_date,
+    token_expiry_message,
 )
 from certsilo.secrets.base import SecretBackendError
 from certsilo.secrets.registry import get_backend_class
@@ -54,6 +61,8 @@ log = logging.getLogger(__name__)
 ISSUE_ACTION = "certificate.issue"
 DRY_RUN_SERVER = "letsencrypt-staging"
 NOTIFY_MAX_RETRIES = 3
+# Hosts look for a new certificate every hour.
+STALE_AFTER = timedelta(hours=24)
 PROVIDER_DELETED = "the DNS provider of this certificate was deleted"
 
 
@@ -290,7 +299,7 @@ def send_notification(self, channel_id: str, event: str, title: str, body: str) 
         try:
             url = decrypt_url(get_cipher(), channel)
             session.commit()  # no open transaction while waiting for the service
-            send(url, title, body, failure=event == Event.CERTIFICATE_FAILED)
+            send(url, title, body, failure=event in FAILURES)
         except NotificationError as exc:
             error, temporary = str(exc), True
         except (InvalidNotificationUrl, DecryptionError) as exc:
@@ -372,6 +381,87 @@ def remind_expiring_secret_managers() -> int:
             session.commit()
             reminded += 1
     return reminded
+
+
+def notify_token_changed(session, token: DeployToken, actor: str, *, created: bool) -> None:
+    """Called by the API after the commit; must not affect its response."""
+    try:
+        general = load_general_settings(session)
+        title, body = token_changed_message(token, actor, general, created=created)
+        _queue(session, Event.DEPLOY_TOKEN_CHANGED, title, body)
+    except Exception:
+        log.exception("could not prepare notifications for deploy token %s", token.id)
+
+
+@celery_app.task(name="certsilo.worker.tasks.remind_expiring_deploy_tokens")
+def remind_expiring_deploy_tokens() -> int:
+    """Like ``remind_expiring_secret_managers``."""
+    reminded = 0
+    with SessionLocal() as session:
+        general = load_general_settings(session)
+        today = datetime.now(general.tzinfo).date()
+        tokens = session.scalars(
+            select(DeployToken).where(
+                DeployToken.revoked_at.is_(None), DeployToken.expires_at.is_not(None)
+            )
+        ).all()
+        for token in tokens:
+            days = expiry_reminder(token_expiry_date(token, general), today)
+            last = token.expiry_notified_days
+            if days is None or (last is not None and days >= last):
+                continue
+            title, body = token_expiry_message(token, today, general)
+            if not _queue(session, Event.DEPLOY_TOKEN_EXPIRING, title, body):
+                continue  # nobody was told: try again tomorrow
+            # Not if it was extended meanwhile: the new date needs its own reminders.
+            session.execute(
+                update(DeployToken)
+                .where(DeployToken.id == token.id, DeployToken.expires_at == token.expires_at)
+                .values(expiry_notified_days=days),
+                execution_options={"synchronize_session": False},
+            )
+            session.commit()
+            reminded += 1
+    return reminded
+
+
+@celery_app.task(name="certsilo.worker.tasks.find_stale_hosts")
+def find_stale_hosts() -> int:
+    """Notify once per certificate and host that does not use it a day after it was issued.
+
+    Also finds hosts that did download it but could not apply it, and new ones that never did.
+    """
+    now = datetime.now(UTC)
+    stale: dict[uuid.UUID, list[DeployToken]] = {}
+    with SessionLocal() as session:
+        tokens = session.scalars(
+            select(DeployToken)
+            .join(DeployToken.certificate)
+            .where(DeployToken.revoked_at.is_(None), Certificate.fingerprint.is_not(None))
+            .order_by(DeployToken.name)
+        ).all()
+        for token in tokens:
+            cert = token.certificate
+            if token.reported_fingerprint == cert.fingerprint:
+                token.stale_notified = None  # in case it goes back to an older one
+                continue
+            since = max(as_utc(cert.issued_at), as_utc(token.created_at))
+            expired = token.expires_at is not None and as_utc(token.expires_at) <= now
+            if (
+                not expired
+                and now - since >= STALE_AFTER
+                and token.stale_notified != cert.fingerprint
+            ):
+                stale.setdefault(cert.id, []).append(token)
+        session.commit()
+        general = load_general_settings(session)
+        for hosts in stale.values():
+            title, body = stale_message(hosts[0].certificate, hosts, general)
+            if _queue(session, Event.DEPLOY_STALE, title, body):  # otherwise try again
+                for token in hosts:
+                    token.stale_notified = token.certificate.fingerprint
+                session.commit()
+    return sum(map(len, stale.values()))
 
 
 @celery_app.task(name="certsilo.worker.tasks.purge_audit_logs")

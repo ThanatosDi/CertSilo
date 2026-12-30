@@ -26,6 +26,7 @@ from certsilo.schemas import (
     DeployTokenUpdate,
     IdentityConfirmation,
 )
+from certsilo.worker.tasks import notify_token_changed
 
 router = APIRouter(prefix="/deploy-tokens", tags=["deploy-tokens"])
 
@@ -118,6 +119,7 @@ def create_token(
         detail=_detail(token, cert),
     )
     session.commit()
+    notify_token_changed(session, token, user.username, created=True)
     return DeployTokenCreated(**DeployTokenOut.model_validate(token).model_dump(), token=value)
 
 
@@ -148,6 +150,8 @@ def update_token(
         with session.begin_nested():
             for field in body.model_fields_set & {"name", "allowed_cidrs", "expires_at"}:
                 setattr(token, field, getattr(body, field))
+            if "expires_at" in body.model_fields_set:
+                token.expiry_notified_days = None  # the new date needs its own reminders
     except IntegrityError as exc:
         session.commit()  # the code is used up
         raise HTTPException(status.HTTP_409_CONFLICT, NAME_TAKEN) from exc
@@ -158,6 +162,7 @@ def update_token(
         detail=_detail(token, token.certificate),
     )
     session.commit()
+    notify_token_changed(session, token, user.username, created=False)
     return token
 
 

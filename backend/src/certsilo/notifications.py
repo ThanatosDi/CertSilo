@@ -7,7 +7,8 @@ credentials, so it is stored encrypted and never returned by the API or written 
 import base64
 import logging
 import re
-from datetime import date
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from urllib.parse import quote, unquote, urlsplit
 
@@ -17,7 +18,7 @@ from apprise.attachment.http import AttachHTTP
 from certsilo.config import get_settings
 from certsilo.crypto import Cipher, context_for
 from certsilo.general_settings import GeneralSettings
-from certsilo.models import Certificate, NotificationChannel, SecretManager
+from certsilo.models import Certificate, DeployToken, NotificationChannel, SecretManager
 from certsilo.url_guard import BlockedUrlError, UnresolvedHostError, check_outbound_host
 
 TABLE = "notification_channels"
@@ -41,6 +42,21 @@ _TEXTS = {
         "sm_date": "到期日：{date}",
         "sm_days": "剩餘天數：{days}",
         "sm_action": "請更換認證並更新到期日，否則使用它的憑證無法簽發或續期。",
+        "deploy_stale": "主機尚未換上新憑證：{name}",
+        "deploy_hosts": "主機：{hosts}",
+        "deploy_issued": "簽發時間：{time}（{timezone}）",
+        "deploy_stale_action": "請檢查主機上的下載腳本與服務，"
+        "否則主機使用的憑證到期後，服務將無法使用。",
+        "token_expiring": "部署 Token 即將到期：{name}",
+        "token_expired": "部署 Token 已到期：{name}",
+        "token_action": "請編輯 Token 延長期限，或撤銷不再使用的 Token。到期後主機無法下載新憑證。",
+        "token_created": "已新增部署 Token：{name}",
+        "token_updated": "已修改部署 Token：{name}",
+        "token_actor": "操作者：{actor}",
+        "token_cidrs": "允許的來源 IP：{cidrs}",
+        "token_any": "不限制",
+        "token_never": "期限：無",
+        "token_warning": "持有 Token 的主機可以下載憑證與私鑰。如果不是預期的操作，請立即撤銷。",
         "test_title": "測試通知",
         "test_body": "收到這則訊息代表通知設定正確。",
     },
@@ -59,6 +75,23 @@ _TEXTS = {
         "sm_days": "Days left: {days}",
         "sm_action": "Replace the credentials and update the expiry date. Otherwise certificates "
         "that use them cannot be issued or renewed.",
+        "deploy_stale": "Hosts without the new certificate: {name}",
+        "deploy_hosts": "Hosts: {hosts}",
+        "deploy_issued": "Issued: {time} ({timezone})",
+        "deploy_stale_action": "Check the download script and the service on these hosts. "
+        "Otherwise the service stops working when their certificate expires.",
+        "token_expiring": "Deploy token expires soon: {name}",
+        "token_expired": "Deploy token has expired: {name}",
+        "token_action": "Edit the token to extend it, or revoke it if it is no longer used. "
+        "After it expires, the host cannot download new certificates.",
+        "token_created": "Deploy token created: {name}",
+        "token_updated": "Deploy token changed: {name}",
+        "token_actor": "By: {actor}",
+        "token_cidrs": "Allowed IP addresses: {cidrs}",
+        "token_any": "any",
+        "token_never": "Expires: never",
+        "token_warning": "A host with the token can download the certificate and its private key. "
+        "If you did not expect this, revoke the token at once.",
         "test_title": "Test notification",
         "test_body": "If you received this message, the notification settings are correct.",
     },
@@ -135,6 +168,13 @@ class Event(StrEnum):
     CERTIFICATE_ISSUED = "certificate.issued"
     CERTIFICATE_FAILED = "certificate.failed"
     SECRET_MANAGER_EXPIRING = "secret_manager.expiring"
+    DEPLOY_STALE = "deploy.stale"
+    DEPLOY_TOKEN_CHANGED = "deploy.token_changed"
+    DEPLOY_TOKEN_EXPIRING = "deploy.token_expiring"
+
+
+#: Sent as failures, which many services highlight.
+FAILURES = frozenset((Event.CERTIFICATE_FAILED, Event.DEPLOY_STALE))
 
 
 class InvalidNotificationUrl(Exception):
@@ -286,6 +326,73 @@ def expiry_message(
     lines.append(texts["sm_action"])
     title = texts["sm_expiring" if left >= 0 else "sm_expired"]
     return f"[CertSilo] {title.format(name=manager.name)}", "\n".join(lines)
+
+
+def _local(value: datetime, general: GeneralSettings) -> datetime:
+    if value.tzinfo is None:  # SQLite
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(general.tzinfo)
+
+
+def _host_lines(texts: dict[str, str], cert: Certificate, hosts: Sequence[str]) -> list[str]:
+    return [
+        texts["name"].format(name=cert.name),
+        texts["deploy_hosts"].format(hosts=", ".join(hosts)),
+    ]
+
+
+def stale_message(
+    cert: Certificate, tokens: Sequence[DeployToken], general: GeneralSettings
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    time = f"{_local(cert.issued_at, general):%Y-%m-%d %H:%M}"
+    lines = [
+        *_host_lines(texts, cert, [token.name for token in tokens]),
+        texts["deploy_issued"].format(time=time, timezone=general.timezone or "UTC"),
+        texts["deploy_stale_action"],
+    ]
+    return f"[CertSilo] {texts['deploy_stale'].format(name=cert.name)}", "\n".join(lines)
+
+
+def token_expiry_date(token: DeployToken, general: GeneralSettings) -> date:
+    return _local(token.expires_at, general).date()
+
+
+def token_expiry_message(
+    token: DeployToken, today: date, general: GeneralSettings
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    expires_on = token_expiry_date(token, general)
+    left = (expires_on - today).days
+    lines = [
+        *_host_lines(texts, token.certificate, [token.name]),
+        texts["expires"].format(date=expires_on, timezone=general.timezone or "UTC"),
+    ]
+    if left >= 0:
+        lines.append(texts["sm_days"].format(days=left))
+    lines.append(texts["token_action"])
+    title = texts["token_expiring" if left >= 0 else "token_expired"]
+    return f"[CertSilo] {title.format(name=token.name)}", "\n".join(lines)
+
+
+def token_changed_message(
+    token: DeployToken, actor: str, general: GeneralSettings, *, created: bool
+) -> tuple[str, str]:
+    texts = _TEXTS[general.language]
+    expires = texts["token_never"]
+    if token.expires_at:
+        date_ = token_expiry_date(token, general)
+        expires = texts["expires"].format(date=date_, timezone=general.timezone or "UTC")
+    cidrs = ", ".join(token.allowed_cidrs) or texts["token_any"]
+    lines = [
+        *_host_lines(texts, token.certificate, [token.name]),
+        texts["token_actor"].format(actor=actor),
+        texts["token_cidrs"].format(cidrs=cidrs),
+        expires,
+        texts["token_warning"],
+    ]
+    title = texts["token_created" if created else "token_updated"]
+    return f"[CertSilo] {title.format(name=token.name)}", "\n".join(lines)
 
 
 def test_message(general: GeneralSettings) -> tuple[str, str]:
