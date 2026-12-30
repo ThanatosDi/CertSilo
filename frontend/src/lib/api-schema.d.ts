@@ -305,6 +305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploy/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Certificate
+         * @description The certificate of the token: its chain, followed by the private key, as PEM.
+         *
+         *     ``If-None-Match`` must have the SHA-256 fingerprint of the certificate that the host really
+         *     uses, not of the last download: CertSilo notices with it that a certificate was not applied.
+         */
+        get: operations["download_certificate_api_deploy_certificate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -586,6 +609,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploy-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tokens
+         * @description Includes revoked ones, also those of deleted certificates.
+         */
+        get: operations["list_tokens_api_deploy_tokens_get"];
+        put?: never;
+        /**
+         * Create Token
+         * @description The response is the only one that contains the token.
+         */
+        post: operations["create_token_api_deploy_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deploy-tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Token */
+        patch: operations["update_token_api_deploy_tokens__token_id__patch"];
+        trace?: never;
+    };
+    "/api/deploy-tokens/{token_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Token
+         * @description Final. The host keeps the certificate it has.
+         */
+        post: operations["revoke_token_api_deploy_tokens__token_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dns-providers": {
         parameters: {
             query?: never;
@@ -786,6 +870,7 @@ export interface paths {
          *     New domains, key type or ACME account need a new certificate, which is requested at once
          *     (not for a draft or a revoked one). The current one stays in place until that succeeds.
          *     A new DNS provider alone takes effect at the next issuance or renewal.
+         *     Only administrators may change the domains while hosts can download the certificate.
          */
         patch: operations["update_certificate_api_certificates__cert_id__patch"];
         trace?: never;
@@ -1013,6 +1098,105 @@ export interface components {
             acme_account_id?: string | null;
             /** Dns Provider Id */
             dns_provider_id?: string | null;
+        };
+        /** DeployTokenCreate */
+        DeployTokenCreate: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Certificate Id
+             * Format: uuid
+             */
+            certificate_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Allowed Cidrs
+             * @default []
+             */
+            allowed_cidrs: string[];
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** DeployTokenCreated */
+        DeployTokenCreated: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Certificate Id */
+            certificate_id: string | null;
+            /** Name */
+            name: string;
+            /** Allowed Cidrs */
+            allowed_cidrs: string[];
+            /** Expires At */
+            expires_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Reported Fingerprint */
+            reported_fingerprint: string | null;
+            /** Token */
+            token: string;
+        };
+        /** DeployTokenOut */
+        DeployTokenOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Certificate Id */
+            certificate_id: string | null;
+            /** Name */
+            name: string;
+            /** Allowed Cidrs */
+            allowed_cidrs: string[];
+            /** Expires At */
+            expires_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Reported Fingerprint */
+            reported_fingerprint: string | null;
+        };
+        /**
+         * DeployTokenUpdate
+         * @description Omitted fields are kept.
+         */
+        DeployTokenUpdate: {
+            /** Current Password */
+            current_password: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Allowed Cidrs
+             * @default []
+             */
+            allowed_cidrs: string[];
+            /** Expires At */
+            expires_at?: string | null;
         };
         /** DnsFieldOut */
         DnsFieldOut: {
@@ -2008,6 +2192,73 @@ export interface operations {
             };
         };
     };
+    download_certificate_api_deploy_certificate_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "if-none-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chain and private key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-pem-file": unknown;
+                };
+            };
+            /** @description The host already uses the current certificate */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, unknown, revoked or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not HTTPS, or the address of the host is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description There is no issued certificate */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The files are being replaced; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_users_api_users_get: {
         parameters: {
             query?: never;
@@ -2642,6 +2893,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditLogPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tokens_api_deploy_tokens_get: {
+        parameters: {
+            query?: {
+                certificate_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTokenOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_token_api_deploy_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployTokenCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTokenCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_token_api_deploy_tokens__token_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployTokenUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTokenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_token_api_deploy_tokens__token_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployTokenOut"];
                 };
             };
             /** @description Validation Error */

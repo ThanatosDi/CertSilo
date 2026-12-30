@@ -41,6 +41,7 @@ const CATEGORIES = [
   'dns_provider',
   'secret_manager',
   'notification_channel',
+  'deploy_token',
   'settings',
   'user',
 ] as const
