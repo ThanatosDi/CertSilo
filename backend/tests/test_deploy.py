@@ -500,6 +500,27 @@ def test_changes_are_notified(ctx, monkeypatch):
     assert ctx.create().status_code == 201
 
 
+def test_responses_do_not_wait_for_the_queue(ctx, monkeypatch):
+    """Without Redis, queueing blocks for a long time before it fails."""
+    subscribe(ctx, "deploy.token_changed")
+    events = []
+    monkeypatch.setattr(tasks.send_notification, "delay", lambda *_args: events.append("queued"))
+
+    async def recorder(scope, receive, send):
+        async def record(message):
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                events.append("sent")
+
+        await app(scope, receive, record)
+
+    monkeypatch.setattr(ctx.client._transport, "app", recorder)
+    created = ctx.create().json()
+    assert events == ["sent", "queued"]
+    ctx.client.patch(f"{TOKENS}/{created['id']}", json=ctx.confirm(name="web-2"))
+    assert events == ["sent", "queued"] * 2
+
+
 def test_stale_hosts(ctx, monkeypatch):
     subscribe(ctx, "deploy.stale")
     now = datetime.now(UTC)
@@ -572,6 +593,8 @@ def test_expiring_tokens(ctx, monkeypatch):
     at(monkeypatch, later + timedelta(days=2))
     assert tasks.remind_expiring_deploy_tokens() == 1
     assert "已到期" in ctx.sent[-1][2]
+    assert ctx.client.patch(url, json=ctx.confirm(name="renamed")).status_code == 200
+    assert tasks.remind_expiring_deploy_tokens() == 0  # same date
     ctx.client.patch(url, json=ctx.confirm(expires_at=later.isoformat()))
     ctx.client.post(f"{url}/revoke")
     assert tasks.remind_expiring_deploy_tokens() == 0

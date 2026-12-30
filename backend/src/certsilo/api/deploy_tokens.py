@@ -6,7 +6,7 @@ two-factor code. Revoking does not: in an emergency it must be quick.
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -88,6 +88,7 @@ def get_settings(settings: SettingsDep):
 @router.post("", response_model=DeployTokenCreated, status_code=status.HTTP_201_CREATED)
 def create_token(
     body: DeployTokenCreate,
+    background: BackgroundTasks,
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
@@ -119,7 +120,7 @@ def create_token(
         detail=_detail(token, cert),
     )
     session.commit()
-    notify_token_changed(session, token, user.username, created=True)
+    background.add_task(notify_token_changed, token.id, user.username, created=True)
     return DeployTokenCreated(**DeployTokenOut.model_validate(token).model_dump(), token=value)
 
 
@@ -136,6 +137,7 @@ def _save(session: Session, token: DeployToken) -> None:
 def update_token(
     token_id: uuid.UUID,
     body: DeployTokenUpdate,
+    background: BackgroundTasks,
     session: SessionDep,
     user: CurrentUser,
     cipher: CipherDep,
@@ -162,7 +164,7 @@ def update_token(
         detail=_detail(token, token.certificate),
     )
     session.commit()
-    notify_token_changed(session, token, user.username, created=False)
+    background.add_task(notify_token_changed, token.id, user.username, created=False)
     return token
 
 

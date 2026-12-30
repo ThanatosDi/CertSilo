@@ -383,14 +383,18 @@ def remind_expiring_secret_managers() -> int:
     return reminded
 
 
-def notify_token_changed(session, token: DeployToken, actor: str, *, created: bool) -> None:
-    """Called by the API after the commit; must not affect its response."""
+def notify_token_changed(token_id: uuid.UUID, actor: str, *, created: bool) -> None:
+    """Called by the API after its response was sent: without Redis, queueing takes long to fail."""
     try:
-        general = load_general_settings(session)
-        title, body = token_changed_message(token, actor, general, created=created)
-        _queue(session, Event.DEPLOY_TOKEN_CHANGED, title, body)
+        with SessionLocal() as session:
+            token = session.get(DeployToken, token_id)
+            if token is None or token.certificate is None:  # certificate deleted meanwhile
+                return
+            general = load_general_settings(session)
+            title, body = token_changed_message(token, actor, general, created=created)
+            _queue(session, Event.DEPLOY_TOKEN_CHANGED, title, body)
     except Exception:
-        log.exception("could not prepare notifications for deploy token %s", token.id)
+        log.exception("could not prepare notifications for deploy token %s", token_id)
 
 
 @celery_app.task(name="certsilo.worker.tasks.remind_expiring_deploy_tokens")
