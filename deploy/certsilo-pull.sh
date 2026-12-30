@@ -126,6 +126,8 @@ switch "$new"
 # Not quoted: the setting may have arguments.
 if [ -n "${CERTSILO_RELOAD:-}" ] && ! $CERTSILO_RELOAD </dev/null 3>&- 9>&-; then
     switch "$applied"
+    # Do not leave a private key behind that is not in use.
+    [ "$new" = "$applied" ] || rm -rf "versions/$new"
     # It may have failed halfway.
     [ -z "$applied" ] || $CERTSILO_RELOAD </dev/null 3>&- 9>&- || log "the reload with the previous certificate failed too"
     die "reload failed; the previous certificate was put back"

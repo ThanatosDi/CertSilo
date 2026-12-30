@@ -91,6 +91,10 @@ def current(host) -> str | None:
     return Path(os.readlink(link)).name if link.is_symlink() else None
 
 
+def kept(host) -> set[str]:
+    return {p.name for p in (host.dir / "versions").iterdir()}
+
+
 def test_apply_and_renew(host):
     pairs = [key_pair(), key_pair(), key_pair()]
     issuer = key_pair("Issuer")
@@ -108,8 +112,7 @@ def test_apply_and_renew(host):
         before = pairs[i - 1].fingerprint if i else ""
         assert headers["If-None-Match"] == f'"{before}"'
     assert host.reloads() == [p.fingerprint for p in pairs]
-    kept = {p.name for p in (host.dir / "versions").iterdir()}
-    assert kept == {p.fingerprint for p in pairs[1:]}
+    assert kept(host) == {p.fingerprint for p in pairs[1:]}
     files = [p for p in host.dir.rglob("*.pem") if p.is_file()]
     assert files and {stat.S_IMODE(p.stat().st_mode) for p in files} == {0o600}
 
@@ -162,6 +165,7 @@ def test_goes_back_if_the_reload_fails(host):
     (host.dir / "broken").touch()
     assert host.run().returncode != 0
     assert current(host) is None  # there is no previous one
+    assert not kept(host)  # with the private key
 
     (host.dir / "broken").unlink()
     host.answer = (200, old.crt + old.key)
@@ -171,6 +175,7 @@ def test_goes_back_if_the_reload_fails(host):
     for _ in range(2):  # tries again each time
         assert host.run().returncode != 0
         assert current(host) == old.fingerprint
+        assert kept(host) == {old.fingerprint}
         assert host.requests[-1][1]["If-None-Match"] in ('"' + old.fingerprint + '"',)
     (host.dir / "broken").unlink()
     assert host.run().returncode == 0
@@ -239,6 +244,7 @@ def test_receive_goes_back_if_the_reload_fails(host, ssh):
     result = ssh("apply", new.crt + new.key)
     assert result.returncode != 0 and result.stdout == b"" and b"reload failed" in result.stderr
     assert current(host) == old.fingerprint
+    assert kept(host) == {old.fingerprint}
     assert ssh("check").stdout.decode() == old.fingerprint + "\n"
 
 
