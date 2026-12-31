@@ -199,7 +199,7 @@ cat /etc/ssh/ssh_host_ed25519_key.pub
 成功後狀態會變成「已更新」，失敗時會顯示原因。最後讓服務使用憑證，路徑與 [Linux 主機的步驟 6](#linux-主機) 相同。
 
 - 一台主機使用多張憑證時，每張各新增一個目標與 `.conf`，並在 `authorized_keys` 各加一行。
-- 停用或刪除目標不需要驗證碼，立即停止送出；重新啟用需要密碼與驗證碼。
+- 停用或刪除目標不需要驗證碼，之後不會再送出憑證；已經開始的部署不會中斷，最多再執行 2 分鐘，仍可能送出憑證。重新啟用需要密碼與驗證碼。
 - 要更換 CertSilo 的金鑰，請刪除目標再重新新增，並更新 `authorized_keys`。
 - 主機重新安裝後 host key 會改變，編輯目標填入新的 host key。
 - **服務在 Docker 裡**：把 `CERTSILO_DIR` 掛載到 container（掛載整個目錄，不是 `current`），並把 `/etc/certsilo-pull/reload` 改為 `docker exec <container> nginx -t && docker exec <container> nginx -s reload`。這個檔案由 root 擁有且內容固定，帳號不需要 Docker 的權限；失敗時會自動換回。
