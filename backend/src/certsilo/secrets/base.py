@@ -12,11 +12,33 @@ To add a provider: create ``certsilo/secrets/providers/<name>.py``, subclass
 from __future__ import annotations
 
 import importlib.util
+import logging
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+
+log = logging.getLogger(__name__)
+
+SEE_LOG = "(see the container log)"
+_MAX_LOGGED = 2000
+
+
+def log_failure(what: str, reason: str, secrets: Iterable[str]) -> None:
+    """Log a reason that is not safe to show to users, without ``secrets`` (the credentials).
+
+    Only for steps whose errors cannot contain a value read from the secret manager.
+    """
+    for secret in sorted(filter(None, secrets), key=len, reverse=True):
+        reason = reason.replace(secret, "<hidden>")
+    log.warning("%s: %s", what, reason.strip()[-_MAX_LOGGED:])
+
+
+def failure(what: str, exc: Exception, secrets: Iterable[str]) -> str:
+    """Message for the user with only the type of the error; its text goes to the log."""
+    log_failure(what, f"{type(exc).__name__}: {exc}", secrets)
+    return f"{what}: {type(exc).__name__} {SEE_LOG}"
 
 
 class SecretBackendError(Exception):
@@ -56,7 +78,13 @@ class ExternalSecretBackend(ABC):
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ExternalSecretBackend:
-        return cls(cls.Credentials.model_validate(data))
+        """Raise ``SecretBackendError`` if they are not accepted (any more)."""
+        try:
+            return cls(cls.Credentials.model_validate(data))
+        except ValidationError as exc:
+            # Without the input, which may be a secret.
+            reasons = (f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+            raise SecretBackendError(f"{cls.display_name}: {'; '.join(reasons)}") from None
 
     @classmethod
     def is_available(cls) -> bool:

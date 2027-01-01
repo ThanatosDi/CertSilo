@@ -11,12 +11,13 @@ from sqlalchemy.pool import StaticPool
 from certsilo import migrate
 from certsilo.config import Settings
 from certsilo.lego.providers import EnvVar, LegoProvider
-from certsilo.lego.runner import LegoResult
+from certsilo.lego.runner import IssuedCertificate, LegoResult
 from certsilo.models import AcmeAccount, AuditLog, Base, Certificate, CertificateStatus, DnsProvider
 from certsilo.worker import tasks
 from certsilo.worker.lock import _lock_key
 
 SETTINGS = Settings(encryption_key="x" * 16, lego_path=Path("/data/lego"))
+NOT_AFTER = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -87,6 +88,23 @@ def test_dry_run_uses_staging_and_leaves_certificate_alone(db, monkeypatch, resu
         assert (log.action, log.success) == ("certificate.dry_run", error is None)
 
 
+def test_internal_ca_never_reaches_lego(db, monkeypatch):
+    """Accounts stored before the API checked them."""
+
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    with db() as s:
+        s.query(AcmeAccount).one().server = "https://169.254.169.254/directory"
+        s.commit()
+    assert tasks.obtain_certificate(str(cert_id)) == "failed"
+    with db() as s:
+        error = s.get(Certificate, cert_id).last_error
+        assert error.startswith("ACME server:") and "internal address" in error
+
+
 def test_tasks_fail_cleanly_without_dns_provider(db):
     cert_id = _add(db, dns=False, status=CertificateStatus.PENDING)
     assert tasks.dry_run_certificate(str(cert_id)) == "failed"
@@ -124,6 +142,7 @@ def test_scan_skips_drafts_and_certificates_without_provider(db, monkeypatch):
     queued = []
     monkeypatch.setattr(tasks.obtain_certificate, "delay", queued.append)
     _add(db, "draft.example.com", status=CertificateStatus.DRAFT)
+    _add(db, "revoked.example.com", status=CertificateStatus.REVOKED)
     _add(db, "orphan.example.com", dns=False, status=CertificateStatus.FAILED)
     _add(
         db,
@@ -207,3 +226,94 @@ def test_lock_key():
         assert key != migrate._LOCK_KEY
     # The version digit differs, so no UUIDv4 can ever collide with the migration lock.
     assert migrate._LOCK_KEY.to_bytes(8)[6] >> 4 != 4
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_previous_account_files_removed_only_after_success(db, monkeypatch, tmp_path, ok):
+    settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    issued = IssuedCertificate("ab" * 32, NOT_AFTER - timedelta(days=90), NOT_AFTER)
+    monkeypatch.setattr(tasks, "read_certificate", lambda _file: issued)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    for account in ("previous", "other"):
+        (tmp_path / account / "certificates").mkdir(parents=True)
+    old_key = tmp_path / "previous" / "certificates" / "example.com.key"
+    other_key = tmp_path / "other" / "certificates" / "example.com.tw.key"
+    old_key.touch()
+    other_key.touch()
+
+    def _run(_settings, req, *_):
+        assert old_key.exists()
+        directory = tmp_path / req.account_id / "certificates"
+        directory.mkdir(parents=True)
+        if ok:
+            (directory / "example.com.key").touch()
+        return LegoResult(0 if ok else 1, "", "")
+
+    monkeypatch.setattr(tasks, "run_lego", _run)
+    assert tasks.obtain_certificate(str(cert_id)) == ("ok" if ok else "failed")
+    assert old_key.exists() is not ok
+    assert other_key.exists()
+    assert len(list(tmp_path.rglob("example.com.key"))) == 1
+
+
+def test_new_certificate_is_recognised_by_its_fingerprint(db, monkeypatch):
+    fingerprints = iter(["aa" * 32, "aa" * 32, "bb" * 32])
+    monkeypatch.setattr(tasks, "run_lego", lambda *_: LegoResult(0, "", ""))
+    monkeypatch.setattr(
+        tasks,
+        "read_certificate",  # reissued on the same day: not_after may be the same
+        lambda _file: IssuedCertificate(next(fingerprints), NOT_AFTER, NOT_AFTER),
+    )
+    notified = []
+    monkeypatch.setattr(tasks, "_notify", lambda _s, event, _id: notified.append(event))
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+
+    seen = []
+    for _ in range(3):
+        assert tasks.obtain_certificate(str(cert_id)) == "ok"
+        with db() as s:
+            cert = s.get(Certificate, cert_id)
+            seen.append((cert.fingerprint, cert.issued_at))
+    assert seen[0] == seen[1]  # the renewal was not due yet
+    assert seen[2][0] == "bb" * 32 and seen[2][1] > seen[1][1]
+    assert notified == [tasks.Event.CERTIFICATE_ISSUED] * 2
+
+
+@pytest.mark.parametrize(
+    ("stored", "forced"),
+    [
+        ('{"keyType": "EC384"}', False),
+        ('{"keyType": "RSA2048"}', True),
+        ("{}", False),
+        ("[]", False),
+        ("{broken", False),
+        (None, False),
+    ],
+)
+def test_changed_key_type_forces_renewal(db, monkeypatch, tmp_path, stored, forced):
+    settings = SETTINGS.model_copy(update={"lego_path": tmp_path})
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+    cert_id = _add(db, status=CertificateStatus.PENDING)
+    with db() as s:
+        directory = tmp_path / str(s.get(Certificate, cert_id).acme_account_id) / "certificates"
+    directory.mkdir(parents=True)
+    if stored is not None:
+        (directory / "example.com.json").write_text(stored)
+    calls = []
+    monkeypatch.setattr(
+        tasks, "run_lego", lambda _s, req, *_: calls.append(req) or LegoResult(1, "", "x")
+    )
+    tasks.obtain_certificate(str(cert_id))
+    assert [req.renew_force for req in calls] == [forced]
+
+
+def test_queued_task_does_not_reissue_a_revoked_certificate(db, monkeypatch):
+    def _unreachable(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr(tasks, "run_lego", _unreachable)
+    cert_id = _add(db, status=CertificateStatus.REVOKED)
+    assert tasks.obtain_certificate(str(cert_id), force=True) == "skipped"
+    with db() as s:
+        assert s.get(Certificate, cert_id).status == "revoked"

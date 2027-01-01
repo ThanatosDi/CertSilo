@@ -1,0 +1,102 @@
+name: Image
+
+# Pull requests: check that the image builds and starts with compose.yml.
+# Tags such as v1.2.3: the same, then publish it to ghcr.io as 1.2.3, 1.2 and latest.
+# Pre-releases (v1.2.3-rc.1) are only published as 1.2.3-rc.1.
+on:
+  pull_request:
+    # Only what the other tests do not cover, to save time.
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yml
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - backend/src/certsilo/config.py
+      - backend/src/certsilo/serve.py
+      - frontend/package.json
+      - frontend/pnpm-lock.yaml
+      - scripts/version.sh
+      - .github/smoke-test.sh
+      - .github/workflows/image.yml
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: certsilo:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - run: bash .github/smoke-test.sh
+        env:
+          CERTSILO_IMAGE: certsilo:test
+
+  publish:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Runs the arm64 part of the build.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # The test job only covers amd64. Check that the compiled dependencies load.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: certsilo:arm64
+          cache-from: type=gha
+      - run: >-
+          docker run --rm --platform linux/arm64 -e CERTSILO_ENCRYPTION_KEY=not-a-real-key-0
+          certsilo:arm64 sh -c 'lego --version && python -c "import certsilo.main,
+          certsilo.worker.tasks, bitwarden_sdk, onepassword, google.cloud.secretmanager"'
+      # Reuses the layers built above and in the test job.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: CERTSILO_VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

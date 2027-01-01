@@ -29,10 +29,16 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { t } from '@/i18n'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useSettingsStore } from '@/stores/settings'
 
 type JsonSchemaProp = { title?: string; format?: string; default?: unknown; description?: string }
 
+/** From this many days before the expiry date on, the list points it out. */
+const EXPIRES_SOON_DAYS = 14
+
+const { formatDate, daysUntil } = useSettingsStore()
 const types = ref<Schemas['SecretManagerType'][]>([])
 const managers = ref<Schemas['SecretManagerOut'][]>([])
 
@@ -43,13 +49,14 @@ const emptyForm = () => ({
   name: '',
   type: '',
   enabled: true,
+  expiresOn: '',
   credentials: {} as Record<string, string>,
 })
 const form = ref(emptyForm())
 /** Set while editing an existing manager; undefined when creating one. */
 const editing = ref<Schemas['SecretManagerOut']>()
 
-const selectedType = computed(() => types.value.find((t) => t.type === form.value.type))
+const selectedType = computed(() => types.value.find((x) => x.type === form.value.type))
 const credentialFields = computed(() => {
   const schema = selectedType.value?.credentials_schema as
     | { properties?: Record<string, JsonSchemaProp>; required?: string[] }
@@ -70,21 +77,29 @@ const enteredCredentials = computed(() =>
 )
 const replacing = computed(() => Object.keys(enteredCredentials.value).length > 0)
 
+// The stored date belongs to the stored credentials.
+watch(replacing, (now) => {
+  if (!editing.value) return
+  const stored = editing.value.expires_on ?? ''
+  if (now && form.value.expiresOn === stored) form.value.expiresOn = ''
+  else if (!now && !form.value.expiresOn) form.value.expiresOn = stored
+})
+
 function placeholder(field: { secret: boolean; placeholder: string }) {
   if (!editing.value) return field.placeholder
-  return replacing.value && field.secret ? '' : '不變更'
+  return replacing.value && field.secret ? '' : t('common.unchanged')
 }
 
 function typeName(type: string) {
-  return types.value.find((t) => t.type === type)?.display_name ?? type
+  return types.value.find((x) => x.type === type)?.display_name ?? type
 }
 
 async function load() {
-  const [t, m] = await Promise.all([
+  const [ts, m] = await Promise.all([
     api.GET('/api/secret-managers/types'),
     api.GET('/api/secret-managers'),
   ])
-  types.value = t.data ?? []
+  types.value = ts.data ?? []
   managers.value = m.data ?? []
 }
 
@@ -103,7 +118,13 @@ function openCreate() {
 function openEdit(manager: Schemas['SecretManagerOut']) {
   editing.value = manager
   // Stored credentials are never sent to the browser.
-  form.value = { ...emptyForm(), name: manager.name, type: manager.type, enabled: manager.enabled }
+  form.value = {
+    ...emptyForm(),
+    name: manager.name,
+    type: manager.type,
+    enabled: manager.enabled,
+    expiresOn: manager.expires_on ?? '',
+  }
   error.value = ''
   open.value = true
 }
@@ -114,6 +135,10 @@ function update(manager: Schemas['SecretManagerOut']) {
   if (form.value.name !== manager.name) body.name = form.value.name
   if (form.value.enabled !== manager.enabled) body.enabled = form.value.enabled
   if (replacing.value) body.credentials = enteredCredentials.value
+  if (form.value.expiresOn !== (manager.expires_on ?? ''))
+    body.expires_on = form.value.expiresOn || null
+  // Replacing the credentials removes the date unless it is sent again.
+  else if (replacing.value && form.value.expiresOn) body.expires_on = form.value.expiresOn
   if (!Object.keys(body).length) return { error: undefined }
   return api.PATCH('/api/secret-managers/{manager_id}', {
     params: { path: { manager_id: manager.id } },
@@ -132,6 +157,7 @@ async function save() {
             name: form.value.name,
             type: form.value.type,
             credentials: enteredCredentials.value,
+            expires_on: form.value.expiresOn || null,
           },
         })
     if (err) {
@@ -142,7 +168,7 @@ async function save() {
     form.value = emptyForm()
     await load()
   } catch {
-    error.value = '無法連線到伺服器'
+    error.value = t('common.offline')
   } finally {
     saving.value = false
   }
@@ -174,7 +200,6 @@ async function testForm() {
   testing.value = true
   testResult.value = undefined
   const stored = !!editing.value && !replacing.value
-  const subject = !editing.value ? '' : stored ? '已儲存的認證：' : '新輸入的認證：'
   let result: { ok: boolean; message: string }
   try {
     const { data, error: err } = await api.POST('/api/secret-managers/test', {
@@ -186,13 +211,16 @@ async function testForm() {
     })
     if (!data) result = { ok: false, message: errorMessage(err) }
     else if (!data.ok) result = { ok: false, message: data.error ?? '' }
-    else if (data.connected) result = { ok: true, message: '連線成功' }
-    else result = { ok: true, message: '金鑰格式正確；此類型要到讀取 ref 時才會實際連線驗證' }
-    result.message = subject + result.message
+    else if (data.connected) result = { ok: true, message: t('secretManagers.connected') }
+    else result = { ok: true, message: t('secretManagers.formatOk') }
+    if (editing.value) {
+      const key = stored ? 'secretManagers.storedCredentials' : 'secretManagers.newCredentials'
+      result.message = t(key, { result: result.message })
+    }
     // Testing the stored credentials also updates the status in the list.
     if (stored) void load()
   } catch {
-    result = { ok: false, message: '無法連線到伺服器' }
+    result = { ok: false, message: t('common.offline') }
   }
   if (run !== testRun) return
   testing.value = false
@@ -219,56 +247,70 @@ onMounted(load)
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-lg font-semibold">Secret Managers</h2>
+        <h2 class="text-lg font-semibold">{{ t('settings.secretManagers') }}</h2>
         <p class="text-sm text-muted-foreground">
-          外部金鑰管理服務。CertSilo 只讀取，DNS key 由你存在自己的 vault，這裡只記 ref。
+          {{ t('secretManagers.description') }}
         </p>
       </div>
       <Dialog v-model:open="open">
-        <Button @click="openCreate">新增</Button>
-        <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        <Button @click="openCreate">{{ t('common.add') }}</Button>
+        <DialogContent
+          class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+          @pointer-down-outside.prevent
+        >
           <DialogHeader>
-            <DialogTitle>{{ editing ? '編輯' : '新增' }} Secret Manager</DialogTitle>
+            <DialogTitle>{{
+              editing ? t('secretManagers.editTitle') : t('secretManagers.newTitle')
+            }}</DialogTitle>
             <DialogDescription v-if="editing">
-              已儲存的認證不會顯示，留空代表不變更。變更任何連線設定時，必須重新輸入密鑰。類型不能修改。
+              {{ t('secretManagers.editDescription') }}
             </DialogDescription>
-            <DialogDescription v-else>連線認證會以 CERTSILO_ENCRYPTION_KEY 加密後保存。</DialogDescription>
+            <DialogDescription v-else>{{ t('secretManagers.newDescription') }}</DialogDescription>
           </DialogHeader>
           <form class="space-y-4" @submit.prevent="save">
             <div class="space-y-2">
-              <Label for="sm-name">名稱</Label>
+              <Label for="sm-name">{{ t('common.name') }}</Label>
               <Input id="sm-name" v-model="form.name" required />
             </div>
             <div class="space-y-2">
-              <Label for="sm-type">類型</Label>
+              <Label for="sm-type">{{ t('common.type') }}</Label>
               <Select :model-value="form.type" :disabled="!!editing" @update:model-value="onTypeChange">
-                <SelectTrigger id="sm-type" class="w-full"><SelectValue placeholder="選擇類型" /></SelectTrigger>
+                <SelectTrigger id="sm-type" class="w-full">
+                  <SelectValue :placeholder="t('secretManagers.selectType')" />
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem
-                    v-for="t in types"
-                    :key="t.type"
-                    :value="t.type"
-                    :disabled="!t.available"
+                    v-for="type in types"
+                    :key="type.type"
+                    :value="type.type"
+                    :disabled="!type.available"
                   >
-                    {{ t.display_name }}<span v-if="!t.available"> (未安裝)</span>
+                    {{
+                      type.available
+                        ? type.display_name
+                        : t('common.nameDetail', {
+                            name: type.display_name,
+                            detail: t('secretManagers.notInstalled'),
+                          })
+                    }}
                   </SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div v-if="editing" class="space-y-2">
-              <Label for="sm-enabled">狀態</Label>
+              <Label for="sm-enabled">{{ t('common.status') }}</Label>
               <Select
                 :model-value="form.enabled ? 'on' : 'off'"
                 @update:model-value="(v) => (form.enabled = v === 'on')"
               >
                 <SelectTrigger id="sm-enabled" class="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="on">啟用</SelectItem>
-                  <SelectItem value="off">停用</SelectItem>
+                  <SelectItem value="on">{{ t('common.enabled') }}</SelectItem>
+                  <SelectItem value="off">{{ t('common.disabled') }}</SelectItem>
                 </SelectContent>
               </Select>
               <p v-if="!form.enabled" class="text-sm text-destructive">
-                停用期間，使用它的 DNS Provider 無法讀取密鑰，相關憑證的簽發與續期會失敗。
+                {{ t('secretManagers.disabledHint') }}
               </p>
             </div>
             <div v-for="field in credentialFields" :key="field.key" class="space-y-2">
@@ -292,6 +334,19 @@ onMounted(load)
                 :autocomplete="field.secret ? 'new-password' : 'off'"
               />
             </div>
+            <div v-if="form.type" class="space-y-2">
+              <Label for="sm-expires">{{ t('secretManagers.expiresOnOptional') }}</Label>
+              <Input id="sm-expires" v-model="form.expiresOn" type="date" max="9999-12-31" />
+              <p v-if="editing?.expires_on && replacing && !form.expiresOn" class="text-sm text-destructive">
+                {{ t('secretManagers.expiryCleared') }}
+              </p>
+              <p class="text-sm text-muted-foreground">
+                {{ t('secretManagers.expiryHint') }}
+                <template v-if="form.type === 'proton_pass'">
+                  {{ t('secretManagers.expiryHintProton') }}
+                </template>
+              </p>
+            </div>
             <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
             <p
               v-if="testResult"
@@ -299,7 +354,7 @@ onMounted(load)
               class="text-sm break-words"
               :class="testResult.ok ? 'text-muted-foreground' : 'text-destructive'"
             >
-              {{ testResult.ok ? '✓' : '測試失敗：' }} {{ testResult.message }}
+              {{ testResult.ok ? '✓' : t('common.testFailed') }} {{ testResult.message }}
             </p>
             <DialogFooter>
               <Button
@@ -308,10 +363,10 @@ onMounted(load)
                 :disabled="testing || !canTest"
                 @click="testForm"
               >
-                {{ testing ? '測試中…' : '測試連線' }}
+                {{ testing ? t('secretManagers.testing') : t('secretManagers.test') }}
               </Button>
               <Button type="submit" :disabled="saving || !form.type">
-                {{ saving ? '儲存中…' : '儲存' }}
+                {{ saving ? t('common.saving') : t('common.save') }}
               </Button>
             </DialogFooter>
           </form>
@@ -322,11 +377,12 @@ onMounted(load)
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>名稱</TableHead>
-          <TableHead>類型</TableHead>
-          <TableHead>狀態</TableHead>
-          <TableHead>最近測試</TableHead>
-          <TableHead class="text-right">操作</TableHead>
+          <TableHead>{{ t('common.name') }}</TableHead>
+          <TableHead>{{ t('common.type') }}</TableHead>
+          <TableHead>{{ t('common.status') }}</TableHead>
+          <TableHead>{{ t('secretManagers.expiresOn') }}</TableHead>
+          <TableHead>{{ t('secretManagers.lastTest') }}</TableHead>
+          <TableHead class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -335,21 +391,34 @@ onMounted(load)
           <TableCell>{{ typeName(m.type) }}</TableCell>
           <TableCell>
             <Badge :variant="m.enabled ? 'secondary' : 'outline'">
-              {{ m.enabled ? '啟用' : '停用' }}
+              {{ m.enabled ? t('common.enabled') : t('common.disabled') }}
             </Badge>
+          </TableCell>
+          <TableCell class="space-x-2">
+            <template v-if="m.expires_on">
+              <span>{{ formatDate(m.expires_on) }}</span>
+              <Badge v-if="daysUntil(m.expires_on) <= EXPIRES_SOON_DAYS" variant="destructive">
+                {{
+                  daysUntil(m.expires_on) < 0
+                    ? t('secretManagers.expired')
+                    : t('secretManagers.daysLeft', { days: daysUntil(m.expires_on) })
+                }}
+              </Badge>
+            </template>
+            <template v-else>—</template>
           </TableCell>
           <TableCell class="max-w-xs truncate text-sm text-muted-foreground">
             {{ m.last_status ?? '—' }}
           </TableCell>
           <TableCell class="space-x-2 text-right">
-            <Button size="sm" variant="outline" @click="test(m.id)">測試連線</Button>
-            <Button size="sm" variant="outline" @click="openEdit(m)">編輯</Button>
-            <Button size="sm" variant="destructive" @click="remove(m.id)">刪除</Button>
+            <Button size="sm" variant="outline" @click="test(m.id)">{{ t('secretManagers.test') }}</Button>
+            <Button size="sm" variant="outline" @click="openEdit(m)">{{ t('common.edit') }}</Button>
+            <Button size="sm" variant="destructive" @click="remove(m.id)">{{ t('common.delete') }}</Button>
           </TableCell>
         </TableRow>
         <TableRow v-if="!managers.length">
-          <TableCell colspan="5" class="text-center text-muted-foreground">
-            尚未設定。未設定時 DNS key 一律以 Fernet 加密存在資料庫。
+          <TableCell colspan="6" class="text-center text-muted-foreground">
+            {{ t('secretManagers.empty') }}
           </TableCell>
         </TableRow>
       </TableBody>

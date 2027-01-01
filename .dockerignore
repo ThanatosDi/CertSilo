@@ -1,5 +1,7 @@
 # Build context is the repo root (see Dockerfile).
-.git
+# .git is needed for the version number. It is only mounted while building, not in the image.
+# Its config may contain a token in the URL of the remote.
+.git/config
 .env
 **/.env
 # Host database files (bind mount); never send them to the build

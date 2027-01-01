@@ -25,7 +25,7 @@ def overview(tmp_path):
             encryption_key="x" * 16, lego_bin=str(lego), proton_pass_bin=str(pass_cli)
         )
         app.dependency_overrides[get_settings] = lambda: settings
-        app.dependency_overrides[require_user] = lambda: SimpleNamespace()
+        app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="admin")
         response = TestClient(app).get("/api/system")
         assert response.status_code == 200
         return {c["id"]: c for c in response.json()["components"]}
@@ -36,15 +36,32 @@ def overview(tmp_path):
 
 def test_requires_login():
     assert TestClient(app).get("/api/system").status_code == 401
+    assert TestClient(app).get("/api/system/version").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"), [("feat/x+1a2b3c4\n", "feat/x+1a2b3c4"), ("\n", None), (None, None)]
+)
+def test_app_version(tmp_path, content, expected):
+    path = tmp_path / "VERSION"
+    if content is not None:
+        path.write_text(content)
+    settings = Settings(encryption_key="x" * 16, version_file=path)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="viewer")
+    try:
+        assert TestClient(app).get("/api/system/version").json() == {"version": expected}
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_versions(overview, tmp_path):
     cli = _script(tmp_path / "pass-cli", "echo 'pass-cli 1.2.3'")
     result = overview(cli)
     ids = list(result)
-    assert ids[:4] == ["python", "uv", "lego", "pass_cli"]
+    assert ids[:5] == ["python", "uv", "lego", "pass_cli", "apprise"]
     # SDKs follow in provider registration order.
-    assert set(ids[4:]) == {"gcp_secret_manager", "onepassword", "bitwarden"}
+    assert set(ids[5:]) == {"gcp_secret_manager", "onepassword", "bitwarden"}
     assert result["python"]["status"] == "ok"
     assert result["lego"]["version"] == "5.9.0"
     assert result["pass_cli"] == {
@@ -59,7 +76,8 @@ def test_secret_manager_sdks(overview, tmp_path, monkeypatch):
     def _version(name):
         if name == "bitwarden-sdk":
             raise PackageNotFoundError(name)
-        return {"google-cloud-secret-manager": "2.33.0", "onepassword-sdk": "0.5.0"}[name]
+        versions = {"google-cloud-secret-manager": "2.33.0", "onepassword-sdk": "0.5.0"}
+        return versions.get(name, "1.0")
 
     monkeypatch.setattr(system, "version", _version)
     result = overview(tmp_path / "nope")

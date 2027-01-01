@@ -20,9 +20,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { t } from '@/i18n'
 import { accountBody, emptyAccountForm, serverLabel } from '@/lib/acme'
 import { api, errorMessage, type Schemas } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
 const accounts = ref<Schemas['AcmeAccountOut'][]>([])
 const certificates = ref<Schemas['CertificateOut'][]>([])
 const loading = ref(true)
@@ -39,7 +42,7 @@ async function load() {
     accounts.value = a.data
     certificates.value = c.data
   } catch {
-    loadError.value = '無法連線到伺服器'
+    loadError.value = t('common.offline')
   } finally {
     loading.value = false
   }
@@ -73,7 +76,7 @@ async function create() {
     form.value = emptyAccountForm()
     await load()
   } catch {
-    createError.value = '無法連線到伺服器'
+    createError.value = t('common.offline')
   } finally {
     saving.value = false
   }
@@ -102,12 +105,12 @@ onMounted(load)
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold">ACME 帳號</h1>
+        <h1 class="text-2xl font-semibold">{{ t('nav.acmeAccounts') }}</h1>
         <p class="text-sm text-muted-foreground">
-          向 CA 申請憑證用的帳號，第一次正式簽發時才會向 CA 註冊。仍有憑證使用的帳號不能刪除。
+          {{ t('acme.description') }}
         </p>
       </div>
-      <Button @click="openCreate">新增</Button>
+      <Button v-if="auth.can('operator')" @click="openCreate">{{ t('common.add') }}</Button>
     </div>
 
     <p v-if="loadError" role="alert" class="text-sm text-destructive">{{ loadError }}</p>
@@ -116,9 +119,9 @@ onMounted(load)
       <TableHeader>
         <TableRow>
           <TableHead>Email</TableHead>
-          <TableHead>憑證機構（CA）</TableHead>
-          <TableHead>使用中的憑證</TableHead>
-          <TableHead class="text-right">操作</TableHead>
+          <TableHead>{{ t('acme.ca') }}</TableHead>
+          <TableHead>{{ t('acme.usedBy') }}</TableHead>
+          <TableHead v-if="auth.can('operator')" class="text-right">{{ t('common.actions') }}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -128,36 +131,39 @@ onMounted(load)
           <TableCell class="font-mono text-xs whitespace-normal">
             {{ usedBy(a.id).join(', ') || '—' }}
           </TableCell>
-          <TableCell class="text-right">
+          <TableCell v-if="auth.can('operator')" class="text-right">
             <Button
               size="sm"
               variant="destructive"
               :disabled="usedBy(a.id).length > 0"
               @click="askRemove(a)"
             >
-              刪除
+              {{ t('common.delete') }}
             </Button>
           </TableCell>
         </TableRow>
         <TableRow v-if="!accounts.length && !loadError">
           <TableCell colspan="4" class="text-center text-muted-foreground">
-            {{ loading ? '載入中…' : '尚無帳號' }}
+            {{ loading ? t('common.loading') : t('acme.empty') }}
           </TableCell>
         </TableRow>
       </TableBody>
     </Table>
 
     <Dialog v-model:open="createOpen">
-      <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+        @pointer-down-outside.prevent
+      >
         <DialogHeader>
-          <DialogTitle>新增 ACME 帳號</DialogTitle>
-          <DialogDescription>新增憑證時也可以直接建立帳號。</DialogDescription>
+          <DialogTitle>{{ t('acme.newTitle') }}</DialogTitle>
+          <DialogDescription>{{ t('acme.newDescription') }}</DialogDescription>
         </DialogHeader>
         <form class="space-y-4" @submit.prevent="create">
           <AcmeAccountFields v-model="form" />
           <p v-if="createError" role="alert" class="text-sm text-destructive">{{ createError }}</p>
           <DialogFooter>
-            <Button type="submit" :disabled="saving">{{ saving ? '儲存中…' : '儲存' }}</Button>
+            <Button type="submit" :disabled="saving">{{ saving ? t('common.saving') : t('common.save') }}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -165,8 +171,8 @@ onMounted(load)
 
     <ConfirmDeleteDialog
       v-model:open="deleteOpen"
-      :title="`刪除 ACME 帳號「${target?.email}」？`"
-      description="會刪除 CertSilo 內的帳號金鑰，無法復原。CA 端的帳號不會被停用。"
+      :title="t('acme.deleteTitle', { email: target?.email })"
+      :description="t('acme.deleteDescription')"
       :action="remove"
     />
   </div>

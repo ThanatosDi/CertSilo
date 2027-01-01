@@ -2,6 +2,7 @@
 import { CheckIcon, PlusIcon } from '@lucide/vue'
 import { computed } from 'vue'
 
+import { t } from '@/i18n'
 import type { Schemas } from '@/lib/api'
 
 const props = defineProps<{
@@ -13,8 +14,8 @@ const emit = defineEmits<{ add: [name: string] }>()
 
 const groups = computed(() =>
   [
-    { title: '認證', vars: props.provider.credentials, collapsed: false },
-    { title: '進階設定（選填）', vars: props.provider.options, collapsed: true },
+    { title: t('dns.credentials'), vars: props.provider.credentials, collapsed: false },
+    { title: t('dns.options'), vars: props.provider.options, collapsed: true },
   ].filter((g) => g.vars.length),
 )
 </script>
@@ -22,14 +23,18 @@ const groups = computed(() =>
 <template>
   <div class="space-y-2 rounded-lg border p-2 text-xs">
     <p class="px-1 text-muted-foreground">
-      {{ provider.name }} 可用的環境變數，點選加入欄位。通常只需其中幾個，請對照
-      <a
-        class="underline"
-        :href="`https://go-acme.github.io/lego/dns/${provider.code}/`"
-        target="_blank"
-        rel="noopener"
-        >說明文件</a
-      >。
+      <i18n-t keypath="dns.envHint" scope="global">
+        <template #provider>{{ provider.name }}</template>
+        <template #link>
+          <a
+            class="underline"
+            :href="`https://go-acme.github.io/lego/dns/${provider.code}/`"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ t('dns.envDocs') }}</a
+          >
+        </template>
+      </i18n-t>
     </p>
     <div class="max-h-48 space-y-1 overflow-y-auto">
       <details v-for="g in groups" :key="provider.code + g.title" :open="!g.collapsed">

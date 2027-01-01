@@ -1,5 +1,7 @@
 import createClient from 'openapi-fetch'
 
+import { t } from '@/i18n'
+
 import type { components, paths } from './api-schema'
 
 // Types are generated from the backend: `pnpm gen:api` (backend must be running).
@@ -15,11 +17,19 @@ export function onUnauthorized(handler: () => void) {
   unauthorizedHandler = handler
 }
 
-const AUTH_PROBES = new Set(['/api/auth/login', '/api/auth/me'])
+let forbiddenHandler: (() => void) | null = null
+
+/** Called when an API call is not allowed for the role, e.g. after it was changed. */
+export function onForbidden(handler: () => void) {
+  forbiddenHandler = handler
+}
+
+const AUTH_PROBES = new Set(['/api/auth/login', '/api/auth/me', '/api/auth/passkeys/login'])
 
 api.use({
   onResponse({ response, schemaPath }) {
     if (response.status === 401 && !AUTH_PROBES.has(schemaPath)) unauthorizedHandler?.()
+    if (response.status === 403) forbiddenHandler?.()
   },
 })
 
@@ -30,5 +40,5 @@ export function errorMessage(error: unknown): string {
   if (Array.isArray(detail)) {
     return detail.map((d) => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg}`).join('; ')
   }
-  return 'Request failed'
+  return t('common.requestFailed')
 }

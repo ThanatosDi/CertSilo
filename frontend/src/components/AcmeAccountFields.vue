@@ -8,7 +8,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { t } from '@/i18n'
 import { type AccountForm, CUSTOM_SERVER, SERVERS, usesEab } from '@/lib/acme'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 
 /** Edited in place. */
 const form = defineModel<AccountForm>({ required: true })
@@ -22,12 +26,15 @@ const form = defineModel<AccountForm>({ required: true })
         <Input id="acme-email" v-model="form.email" type="email" required />
       </div>
       <div class="space-y-2">
-        <Label for="acme-server">憑證機構（CA）</Label>
+        <Label for="acme-server">{{ t('acme.ca') }}</Label>
         <Select v-model="form.server">
           <SelectTrigger id="acme-server" class="w-full"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem v-for="s in SERVERS" :key="s.value" :value="s.value">
               {{ s.label }}
+            </SelectItem>
+            <SelectItem v-if="auth.can('admin')" :value="CUSTOM_SERVER">
+              {{ t('acme.customServer') }}
             </SelectItem>
           </SelectContent>
         </Select>
@@ -66,11 +73,11 @@ const form = defineModel<AccountForm>({ required: true })
         </div>
       </div>
       <p class="text-xs text-muted-foreground">
-        CA 要求 External Account Binding 時才需要，從 CA 後台取得。HMAC key 加密後保存。
+        {{ t('acme.eabHint') }}
       </p>
     </div>
     <p class="text-xs text-muted-foreground">
-      簽發即代表同意該 CA 的服務條款；測試簽發則是 Let's Encrypt 測試環境的條款。
+      {{ t('acme.termsHint') }}
     </p>
   </div>
 </template>

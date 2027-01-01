@@ -1,3 +1,5 @@
+import re
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -5,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from certsilo.api.deps import require_user
 from certsilo.config import Settings, get_settings
-from certsilo.lego.providers import EnvVar, list_providers, parse_provider
+from certsilo.lego.providers import EnvVar, list_providers, parse_provider, reads_file
 from certsilo.main import app
 
 FAKE_LEGO = """#!/bin/sh
@@ -24,7 +26,7 @@ def get_types(tmp_path):
     list_providers.cache_clear()
     settings = Settings(encryption_key="x" * 16, lego_bin=str(tmp_path / "lego"))
     app.dependency_overrides[get_settings] = lambda: settings
-    app.dependency_overrides[require_user] = lambda: SimpleNamespace()
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(role="admin")
     yield lambda: TestClient(app).get("/api/dns-providers/types")
     app.dependency_overrides.clear()
     list_providers.cache_clear()
@@ -84,3 +86,48 @@ def test_failure_is_503_and_not_cached(get_types, tmp_path):
     assert get_types().status_code == 503
     _install(tmp_path)
     assert get_types().status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("GCE_SERVICE_ACCOUNT_FILE", True),
+        ("TRANSIP_PRIVATE_KEY_PATH", True),
+        ("TF_VAR_private_key_path", True),
+        ("ACME_DNS_STORAGE_PATH", True),
+        ("AZURE_CLIENT_CERTIFICATE_PATH", True),
+        ("INFOBLOX_CA_CERTIFICATE", True),
+        ("HYPERONE_PASSPORT_LOCATION", True),
+        ("AKAMAI_EDGERC", True),
+        ("AWS_CA_BUNDLE", True),
+        ("OS_CACERT", True),
+        ("OS_KEY", True),
+        ("KUBECONFIG", True),
+        ("REGRU_TLS_CERT", False),
+        ("REGRU_TLS_KEY", False),
+        ("CF_API_KEY", False),
+        ("AKAMAI_EDGERC_SECTION", False),
+        ("DIRECTADMIN_API_URL", False),
+    ],
+)
+def test_variables_that_name_a_file(name, expected):
+    assert reads_file(name) is expected
+
+
+@pytest.mark.skipif(shutil.which("lego") is None, reason="needs lego")
+def test_no_variable_of_the_installed_lego_names_a_file():
+    """By their descriptions, so that new names are noticed after an update of lego."""
+    list_providers.cache_clear()
+    listed = {
+        v.name: v.description for p in list_providers("lego") for v in p.credentials + p.options
+    }
+    list_providers.cache_clear()
+    assert len(listed) > 500
+    suspicious = {
+        name
+        for name, text in listed.items()
+        # The AWS variables mention files that are not supported.
+        if re.search(r"\b(file|path|directory)\b", text, re.IGNORECASE)
+        and "config file" not in text
+    }
+    assert suspicious == set()

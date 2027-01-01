@@ -3,17 +3,21 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from certsilo.api import secret_managers
 from certsilo.api.deps import get_auditor, require_user
 from certsilo.audit import CLI, Auditor
+from certsilo.config import Settings
 from certsilo.crypto import Cipher, get_cipher
 from certsilo.db import get_session
 from certsilo.main import app
 from certsilo.models import AuditLog, Base, SecretManager
 from certsilo.secrets.base import SecretBackendError
+from certsilo.secrets.providers import bitwarden
 from certsilo.secrets.registry import get_backend_class
 from certsilo.secrets.resolver import decrypt_credentials
 
@@ -25,7 +29,11 @@ EU = {
 
 
 @pytest.fixture
-def ctx():
+def ctx(monkeypatch):
+    settings = Settings(
+        encryption_key="x" * 16, outbound_allow_hosts=["api.bitwarden.eu", "identity.bitwarden.eu"]
+    )
+    monkeypatch.setattr(bitwarden, "get_settings", lambda: settings)
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -36,7 +44,7 @@ def ctx():
         {
             get_session: lambda: session,
             get_cipher: lambda: out.cipher,
-            require_user: lambda: SimpleNamespace(),
+            require_user: lambda: SimpleNamespace(role="admin"),
             get_auditor: lambda: Auditor(session=session, actor_name=CLI),
         }
     )
@@ -69,6 +77,68 @@ def test_replace_token(ctx):
         select(AuditLog).where(AuditLog.action == "secret_manager.update")
     ).one()
     assert log.detail == {"name": "pp", "changed": ["credentials"]}
+
+
+def test_optional_secrets_are_not_filled_in(ctx, monkeypatch):
+    class Credentials(BaseModel):
+        token: SecretStr
+        extra: SecretStr | None = None
+        url: str = ""
+
+    backend = SimpleNamespace(Credentials=Credentials)
+    stored = {"token": "a", "extra": "old", "url": "https://old"}
+    monkeypatch.setattr(secret_managers, "get_backend_class", lambda _type: backend)
+    monkeypatch.setattr(secret_managers, "decrypt_credentials", lambda *_args: stored)
+    merged = secret_managers._with_stored_settings(None, SimpleNamespace(type="x"), {"token": "b"})
+    assert merged == {"token": "b", "url": "https://old"}
+
+
+@pytest.mark.parametrize("field", ["api_url", "identity_url"])
+@pytest.mark.parametrize("url", ["https://127.0.0.1", "http://93.184.215.14", "file:///etc"])
+def test_bitwarden_server_must_be_public(ctx, field, url):
+    credentials = {"access_token": "secret-token", field: url}
+    body = {"name": "bw", "type": "bitwarden", "credentials": credentials}
+    response = ctx.client.post("/api/secret-managers", json=body)
+    assert response.status_code == 422
+    assert "secret-token" not in response.text
+    # Also when it was stored before this check.
+    with pytest.raises(SecretBackendError, match=field) as exc:
+        get_backend_class("bitwarden").from_dict(credentials)
+    assert "secret-token" not in str(exc.value)
+
+
+def test_expiry_date(ctx):
+    url = _create(ctx, "pp", "proton_pass", personal_access_token=PAT)
+    manager = ctx.session.get(SecretManager, uuid.UUID(url.rsplit("/", 1)[1]))
+
+    def _patch(**body):
+        manager.expiry_notified_days = 7
+        response = ctx.client.patch(url, json=body)
+        assert response.status_code == 200, response.text
+        log = ctx.session.scalars(
+            select(AuditLog).where(AuditLog.action == "secret_manager.update")
+        ).all()[-1]
+        return response.json()["expires_on"], manager.expiry_notified_days, log.detail["changed"]
+
+    credentials = {"personal_access_token": PAT}
+    assert _patch(expires_on="2027-01-31") == ("2027-01-31", None, ["expires_on"])
+    assert _patch(name="new") == ("2027-01-31", 7, ["name"])
+    assert _patch(expires_on="2027-01-31") == ("2027-01-31", 7, [])
+    assert _patch(credentials=credentials, expires_on="2028-01-31") == (
+        "2028-01-31",
+        None,
+        ["credentials", "expires_on"],
+    )
+    # The date belonged to the replaced credentials.
+    assert _patch(credentials=credentials) == (None, None, ["credentials", "expires_on"])
+    _patch(expires_on="2027-01-31")
+    assert _patch(expires_on=None) == (None, None, ["expires_on"])
+
+
+def test_create_with_expiry_date(ctx):
+    body = {"name": "pp", "type": "proton_pass", "credentials": {"personal_access_token": PAT}}
+    response = ctx.client.post("/api/secret-managers", json={**body, "expires_on": "2027-01-31"})
+    assert response.json()["expires_on"] == "2027-01-31"
 
 
 def test_rename_and_disable_keep_credentials(ctx):

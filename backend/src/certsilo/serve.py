@@ -1,8 +1,8 @@
-"""Run the API, the Celery worker and Celery beat in one container.
+"""Run the API, the Celery workers and Celery beat in one container.
 
 ``python -m certsilo.serve [extra uvicorn args]``
 
-The API starts first because it applies the migrations; the worker and beat start once
+The API starts first because it applies the migrations; the workers and beat start once
 ``/api/health`` answers. If any process exits, the others are stopped and this one exits
 non-zero, so the container restart policy brings everything back together.
 """
@@ -23,12 +23,25 @@ PORT = 8000
 # After a crash, how long the remaining processes get to stop before they are killed.
 # (On ``docker stop`` Docker enforces its own limit, see stop_grace_period.)
 STOP_TIMEOUT_SECONDS = 30
+DEPLOY_CONCURRENCY = 2
 
 
-def api_command(extra_args: Sequence[str] = ()) -> list[str]:
+def api_command(
+    extra_args: Sequence[str] = (), forwarded_allow_ips: str | None = None
+) -> list[str]:
+    # Options given on the command line win over the setting.
+    given = {arg.partition("=")[0] for arg in extra_args}
+    proxy_args = []
+    if forwarded_allow_ips and not given & {
+        "--proxy-headers",
+        "--no-proxy-headers",
+        "--forwarded-allow-ips",
+    }:
+        proxy_args = ["--proxy-headers", f"--forwarded-allow-ips={forwarded_allow_ips}"]
     return [
         *(sys.executable, "-m", "uvicorn", "certsilo.main:app"),
         *("--host", "0.0.0.0", "--port", str(PORT)),
+        *proxy_args,
         *extra_args,
     ]
 
@@ -37,6 +50,11 @@ def background_commands(concurrency: int) -> list[list[str]]:
     celery = [sys.executable, "-m", "celery", "-A", "certsilo.worker.celery_app"]
     return [
         [*celery, "worker", "--loglevel=info", f"--concurrency={concurrency}"],
+        # Certificates sent over SSH, see DEPLOY_QUEUE in certsilo.worker.celery_app.
+        [
+            *(*celery, "worker", "--loglevel=info", f"--concurrency={DEPLOY_CONCURRENCY}"),
+            *("--queues=deploy", "--hostname=deploy@%h"),
+        ],
         # Separate process instead of ``worker -B``, which Celery advises against in production.
         [*celery, "beat", "--loglevel=info", "--schedule", "/tmp/celerybeat-schedule"],
     ]
@@ -100,7 +118,7 @@ def main() -> None:
     settings = get_settings()
     sys.exit(
         supervise(
-            api_command(sys.argv[1:]),
+            api_command(sys.argv[1:], settings.forwarded_allow_ips),
             background_commands(settings.worker_concurrency),
             api_ready,
             stop,

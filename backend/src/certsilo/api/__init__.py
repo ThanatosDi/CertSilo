@@ -1,7 +1,23 @@
 from fastapi import APIRouter, Depends
 
-from certsilo.api import audit_logs, auth, certificates, dns_providers, secret_managers, system
-from certsilo.api.deps import require_user
+from certsilo.api import (
+    audit_logs,
+    auth,
+    certificates,
+    deploy,
+    deploy_targets,
+    deploy_tokens,
+    dns_providers,
+    general_settings,
+    notifications,
+    passkeys,
+    secret_managers,
+    system,
+    two_factor,
+    users,
+)
+from certsilo.api.deps import require_role
+from certsilo.models import Role
 
 api_router = APIRouter(prefix="/api")
 
@@ -13,12 +29,23 @@ def health() -> dict[str, str]:
 
 
 api_router.include_router(auth.router)
+# In these two, each route that is not public requires a user itself.
+api_router.include_router(two_factor.router)
+api_router.include_router(passkeys.router)
 
-# Everything else requires a logged-in user.
-protected = APIRouter(dependencies=[Depends(require_user)])
-protected.include_router(secret_managers.router)
-protected.include_router(dns_providers.router)
-protected.include_router(certificates.router)
-protected.include_router(audit_logs.router)
-protected.include_router(system.router)
-api_router.include_router(protected)
+# Requires a deploy token instead of a user.
+api_router.include_router(deploy.router)
+
+# Everything else requires a role, also for routes added later.
+_admin = Depends(require_role(Role.ADMIN))
+for module in (users, secret_managers, notifications, audit_logs, deploy_tokens, deploy_targets):
+    api_router.include_router(module.router, dependencies=[_admin])
+
+# DNS providers are for administrators: lego's "exec" runs a program, and others send the
+# credentials to an address that is one of the settings.
+_admin_writes = Depends(require_role(Role.ADMIN, read=Role.VIEWER))
+for module in (dns_providers, general_settings, system):
+    api_router.include_router(module.router, dependencies=[_admin_writes])
+
+_operator_writes = Depends(require_role(Role.OPERATOR, read=Role.VIEWER))
+api_router.include_router(certificates.router, dependencies=[_operator_writes])

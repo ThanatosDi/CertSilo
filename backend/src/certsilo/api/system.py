@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter
 
 from certsilo.api.deps import SettingsDep
-from certsilo.schemas import SystemComponent, SystemOverview
+from certsilo.schemas import AppVersion, SystemComponent, SystemOverview
 from certsilo.secrets.registry import all_backend_classes
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -66,6 +66,15 @@ def _package(id_: str, name: str, distribution: str) -> SystemComponent:
         return SystemComponent(id=id_, name=name, status="missing", version=None)
 
 
+@router.get("/version", response_model=AppVersion)
+def get_app_version(settings: SettingsDep):
+    """Separate from the overview, which is slow: it runs every binary."""
+    try:
+        return AppVersion(version=settings.version_file.read_text().strip() or None)
+    except OSError:
+        return AppVersion(version=None)
+
+
 @router.get("", response_model=SystemOverview)
 def get_system_overview(settings: SettingsDep):
     return SystemOverview(
@@ -76,6 +85,7 @@ def get_system_overview(settings: SettingsDep):
             _binary("uv", "uv", "uv"),
             _binary("lego", "lego", settings.lego_bin),
             _binary("pass_cli", "Proton Pass CLI", str(settings.proton_pass_bin)),
+            _package("apprise", "Apprise", "apprise"),
             *(
                 _package(cls.type, cls.display_name, cls.distribution)
                 for cls in all_backend_classes()

@@ -6,8 +6,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from certsilo import auth, cli
-from certsilo.models import AuditLog, Base, User, UserSession
+from certsilo import auth, cli, two_factor
+from certsilo.models import AuditLog, Base, Passkey, User, UserSession
 
 
 @pytest.fixture
@@ -70,3 +70,85 @@ def test_disable_signs_out(db, monkeypatch):
     with db() as s:
         assert s.scalar(select(User.is_active)) is False
         assert s.scalar(select(UserSession.id)) is None
+
+
+def test_disable_2fa(db, monkeypatch):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with pytest.raises(SystemExit, match="does not use"):
+        run(monkeypatch, "user", "disable-2fa", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        user.totp_secret_ciphertext = "x"
+        two_factor.enable(s, user)
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "disable-2fa", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        assert not user.two_factor_enabled and user.totp_secret_ciphertext is None
+        assert two_factor.recovery_codes_left(s, user) == 0
+        assert s.scalar(select(UserSession.id)) is None
+        assert s.scalars(select(AuditLog.action)).all()[-1] == "user.disable_2fa"
+
+
+def test_disable_2fa_deletes_an_unfinished_setup(db, monkeypatch, capsys):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with db() as s:
+        user = s.scalar(select(User))
+        user.totp_secret_ciphertext = "x"
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "disable-2fa", "bob")
+    assert "its unfinished setup was deleted" in capsys.readouterr().out
+    with db() as s:
+        assert s.scalar(select(User)).totp_secret_ciphertext is None
+        assert s.scalar(select(UserSession.id)) is not None  # signing in did not change
+        row = s.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()[-1]
+        assert (row.action, row.detail["was_enabled"]) == ("user.disable_2fa", False)
+    with pytest.raises(SystemExit, match="does not use"):
+        run(monkeypatch, "user", "disable-2fa", "bob")
+
+
+def test_delete_passkeys(db, monkeypatch, capsys):
+    run(monkeypatch, "user", "create", "bob", "--password-stdin", stdin="long enough pass\n")
+    with pytest.raises(SystemExit, match="has no passkeys"):
+        run(monkeypatch, "user", "delete-passkeys", "bob")
+    with db() as s:
+        user = s.scalar(select(User))
+        s.add(Passkey(user_id=user.id, name="x", credential_id=b"1", public_key=b"2", sign_count=0))
+        auth.create_session(s, user, cli.get_settings())
+        s.commit()
+    run(monkeypatch, "user", "set-password", "bob", "--password-stdin", stdin="another password\n")
+    assert "1 passkey(s) can still sign in" in capsys.readouterr().out
+    run(monkeypatch, "user", "delete-passkeys", "bob")
+    with db() as s:
+        assert s.scalar(select(Passkey.id)) is None
+        assert s.scalar(select(UserSession.id)) is None
+        row = s.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()[-1]
+        assert (row.action, row.detail["count"]) == ("user.delete_passkeys", 1)
+
+
+def test_roles(db, monkeypatch, capsys):
+    def role() -> str:
+        with db() as s:
+            return s.scalar(select(User.role).where(User.username == "bob"))
+
+    create = ("user", "create", "bob", "--password-stdin")
+    run(monkeypatch, *create, "--role", "viewer", stdin="long enough pass\n")
+    assert role() == "viewer"
+    run(monkeypatch, "user", "set-role", "bob", "operator")
+    assert role() == "operator"
+    with pytest.raises(SystemExit):
+        run(monkeypatch, "user", "set-role", "bob", "root")
+    with db() as s:
+        row = s.scalar(select(AuditLog).where(AuditLog.action == "user.set_role"))
+        assert row.detail == {"username": "bob", "role": "operator", "previous": "viewer"}
+    capsys.readouterr()
+    run(monkeypatch, "user", "list")
+    assert "bob\toperator\tactive" in capsys.readouterr().out
+
+
+def test_first_user_is_an_administrator_by_default(db, monkeypatch):
+    run(monkeypatch, "user", "create", "admin", "--password-stdin", stdin="long enough pass\n")
+    with db() as s:
+        assert s.scalar(select(User.role)) == "admin"

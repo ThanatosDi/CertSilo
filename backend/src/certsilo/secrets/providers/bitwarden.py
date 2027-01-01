@@ -4,17 +4,31 @@ Uses a machine-account access token. Not the Password Manager / ``bw`` CLI.
 Ref = secret UUID.
 """
 
+import re
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, SecretStr
+from pydantic import AfterValidator, BaseModel, SecretStr
 
+from certsilo.config import get_settings
 from certsilo.secrets.base import (
     ExternalSecretBackend,
     InvalidSecretRef,
     SecretBackendError,
     SecretResolveError,
+    failure,
 )
 from certsilo.secrets.registry import register
+from certsilo.url_guard import check_outbound_url
+
+
+def _check_url(url: str) -> str:
+    check_outbound_url(url, get_settings().outbound_allow_hosts)
+    return url
+
+
+# Checked whenever the model is built: when it is entered, and before every use.
+ServerUrl = Annotated[str, AfterValidator(_check_url)]
 
 
 class BitwardenCredentials(BaseModel):
@@ -22,8 +36,8 @@ class BitwardenCredentials(BaseModel):
     """Machine account access token with read access to the project holding the secrets."""
     # Defaults = US cloud. EU: https://api.bitwarden.eu / https://identity.bitwarden.eu.
     # Self-hosted: https://<host>/api and https://<host>/identity
-    api_url: str = "https://api.bitwarden.com"
-    identity_url: str = "https://identity.bitwarden.com"
+    api_url: ServerUrl = "https://api.bitwarden.com"
+    identity_url: ServerUrl = "https://identity.bitwarden.com"
 
 
 @register
@@ -34,6 +48,11 @@ class BitwardenSecretsManagerBackend(ExternalSecretBackend):
     ref_example = "3f2a7c1e-0b9d-4c8e-9a51-6d2e8f4b7a10"
     Credentials = BitwardenCredentials
     required_modules = ("bitwarden_sdk",)
+
+    def _failure(self, what: str, exc: Exception) -> str:
+        token = self.credentials.access_token.get_secret_value()
+        # <version>.<id>.<client secret>:<encryption key>
+        return failure(what, exc, [token, *(p for p in re.split("[.:]", token) if len(p) > 3)])
 
     def _client(self):
         from bitwarden_sdk import BitwardenClient, DeviceType, client_settings_from_dict
@@ -52,7 +71,7 @@ class BitwardenSecretsManagerBackend(ExternalSecretBackend):
         try:
             client.auth().login_access_token(self.credentials.access_token.get_secret_value())
         except Exception as exc:
-            raise SecretBackendError(f"Bitwarden login failed: {exc}") from exc
+            raise SecretBackendError(self._failure("Bitwarden login failed", exc)) from exc
         return client
 
     def validate_ref(self, ref: str) -> None:
@@ -73,7 +92,8 @@ class BitwardenSecretsManagerBackend(ExternalSecretBackend):
             try:
                 resp = client.secrets().get(ref)
             except Exception as exc:
-                raise SecretResolveError(f"Bitwarden: cannot read secret {ref}: {exc}") from exc
+                what = f"Bitwarden: cannot read secret {ref}"
+                raise SecretResolveError(self._failure(what, exc)) from exc
             if not resp.success or resp.data is None:
                 raise SecretResolveError(f"Bitwarden: cannot read secret {ref}")
             out[name] = resp.data.value
