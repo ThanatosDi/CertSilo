@@ -1,11 +1,13 @@
 """deploy/certsilo-pull.sh, against a fake CertSilo or as the forced command of its SSH key."""
 
+import fcntl
 import os
 import shutil
 import ssl
 import stat
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -235,6 +237,34 @@ def test_receive(host, ssh):
         assert ssh("check").stdout.decode() == pair.fingerprint + "\n"
     assert host.reloads() == [first.fingerprint, second.fingerprint]
     assert host.requests == []
+
+
+def test_only_one_at_a_time(host, ssh, tmp_path, monkeypatch):
+    """With the options of BusyBox (Alpine): its flock cannot wait for a limited time."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    flock = bin_dir / "flock"
+    flock.write_text(f'#!/bin/sh\n[ "$*" = "-n 9" ] && exec {shutil.which("flock")} "$@"\nexit 1\n')
+    flock.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    host.dir.mkdir()
+    with open(host.dir / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        started = time.monotonic()
+        result = host.run()
+        assert result.returncode != 0 and "already running" in result.stderr
+        assert time.monotonic() - started < 10  # does not wait
+        timer = threading.Timer(1.5, fcntl.flock, (lock, fcntl.LOCK_UN))
+        timer.start()
+        result = ssh("check")  # waits
+        timer.join()
+    assert result.returncode == 0, result.stderr
+
+    flock.write_text("#!/bin/sh\nexit 127\n")
+    started = time.monotonic()
+    result = ssh("check")
+    assert result.returncode != 0 and b"flock failed" in result.stderr
+    assert time.monotonic() - started < 10
 
 
 def test_receive_goes_back_if_the_reload_fails(host, ssh):
