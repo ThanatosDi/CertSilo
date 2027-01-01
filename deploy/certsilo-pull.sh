@@ -55,6 +55,7 @@ cd "$CERTSILO_DIR"
 exec 9>lock
 # Not "flock -w": BusyBox (Alpine) does not have it.
 until flock -n 9; do
+    [ $? -eq 1 ] || die "flock failed"
     [ "$wait" -gt 0 ] || die "already running"
     wait=$((wait - 1))
     sleep 1

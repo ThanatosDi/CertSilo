@@ -7,6 +7,7 @@ import ssl
 import stat
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -249,13 +250,21 @@ def test_only_one_at_a_time(host, ssh, tmp_path, monkeypatch):
     host.dir.mkdir()
     with open(host.dir / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        started = time.monotonic()
         result = host.run()
         assert result.returncode != 0 and "already running" in result.stderr
+        assert time.monotonic() - started < 10  # does not wait
         timer = threading.Timer(1.5, fcntl.flock, (lock, fcntl.LOCK_UN))
         timer.start()
         result = ssh("check")  # waits
         timer.join()
     assert result.returncode == 0, result.stderr
+
+    flock.write_text("#!/bin/sh\nexit 127\n")
+    started = time.monotonic()
+    result = ssh("check")
+    assert result.returncode != 0 and b"flock failed" in result.stderr
+    assert time.monotonic() - started < 10
 
 
 def test_receive_goes_back_if_the_reload_fails(host, ssh):
