@@ -53,7 +53,12 @@ esac
 mkdir -p "$CERTSILO_DIR/versions"
 cd "$CERTSILO_DIR"
 exec 9>lock
-flock -w "$wait" 9 || die "already running"
+# Not "flock -w": BusyBox (Alpine) does not have it.
+until flock -n 9; do
+    [ "$wait" -gt 0 ] || die "already running"
+    wait=$((wait - 1))
+    sleep 1
+done
 rm -rf tmp # left by an interrupted run
 mkdir tmp
 trap 'rm -rf tmp' EXIT
